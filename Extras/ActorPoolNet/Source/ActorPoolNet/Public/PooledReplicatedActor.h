@@ -8,7 +8,7 @@ class APlayerController;
 
 namespace ActorPool::Net
 {
-	class FAwakeAdapter;
+	class FPoolNetworkAdapter;
 }
 
 UCLASS(Abstract, Blueprintable)
@@ -52,7 +52,7 @@ protected:
 	void OnQuiescePoolLifetime(int64 Incarnation);
 
 private:
-	friend class ActorPool::Net::FAwakeAdapter;
+	friend class ActorPool::Net::FPoolNetworkAdapter;
 
 	bool BeginPreparingPoolPayload();
 	bool PublishPreparedPoolActivation();

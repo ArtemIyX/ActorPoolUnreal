@@ -4,6 +4,9 @@
 #include "ActorPoolNetworkAdapter.h"
 #include "ActorPoolSubsystem.h"
 #include "Components/SceneComponent.h"
+#include "Engine/NetConnection.h"
+#include "Engine/NetDriver.h"
+#include "Engine/NetworkObjectList.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
@@ -53,9 +56,15 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 	for (TActorIterator<AActorPoolNetTestActor> It(GetWorld()); It; ++It)
 	{
 		bFoundReplica = true;
-		const AActorPoolNetTestActor& ReplicatedActor = **It;
+		AActorPoolNetTestActor& ReplicatedActor = **It;
 		const int64 Incarnation = ReplicatedActor.GetPoolIncarnation();
 		const bool bPresenting = ReplicatedActor.IsCurrentPoolPresentation(Incarnation);
+		const bool bSameReplica = PreviousReplica.Get() == &ReplicatedActor;
+		if (bSameReplica && !bPresenting && ReplicatedActor.IsHidden() && Incarnation > LastDormantIncarnation && ReplicatedActor.NetDormancy == DORM_DormantAll && !ReplicatedActor.GetOwner() && !ReplicatedActor.GetInstigator())
+		{
+			LastDormantIncarnation = Incarnation;
+			ServerObservePoolDormancy(Incarnation, bSawServerOnlyReplica);
+		}
 		if (Incarnation > 0 && !bPresenting && ReplicatedActor.IsHidden() && !ReplicatedActor.GetInstigator() && LastObservedIncarnation == 0 && !bReportedInactiveJoin && GetPeerName() == TEXT("Inactive"))
 		{
 			bReportedInactiveJoin = true;
@@ -75,9 +84,10 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 
 			const int64 PreviousIncarnation = LastObservedIncarnation;
 			LastObservedIncarnation = Incarnation;
+			PreviousReplica = &ReplicatedActor;
 			bReportedRemoval = false;
 			ServerObservePoolSnapshot(Incarnation, PreviousIncarnation, PresentedX,
-				PresentedInstigator->GetActorLocation().X, bLocallyOwned, bSawServerOnlyReplica);
+				PresentedInstigator->GetActorLocation().X, bLocallyOwned, bSawServerOnlyReplica, bSameReplica);
 		}
 	}
 	if (!bFoundReplica && LastObservedIncarnation > 0 && !bReportedRemoval)
@@ -88,11 +98,19 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 }
 
 void AActorPoolProcessController::ServerObservePoolSnapshot_Implementation(int64 Incarnation,
-	int64 PreviousIncarnation, double PresentedX, double InstigatorX, bool bLocallyOwned, bool bServerOnlyReplicaObserved)
+	int64 PreviousIncarnation, double PresentedX, double InstigatorX, bool bLocallyOwned, bool bServerOnlyReplicaObserved, bool bSameReplica)
 {
 	if (auto* Fixture = GetWorld()->GetAuthGameMode<AActorPoolNetworkTestGameMode>())
 	{
-		Fixture->ObservePoolSnapshot(*this, Incarnation, PreviousIncarnation, PresentedX, InstigatorX, bLocallyOwned, bServerOnlyReplicaObserved);
+		Fixture->ObservePoolSnapshot(*this, Incarnation, PreviousIncarnation, PresentedX, InstigatorX, bLocallyOwned, bServerOnlyReplicaObserved, bSameReplica);
+	}
+}
+
+void AActorPoolProcessController::ServerObservePoolDormancy_Implementation(int64 Incarnation, bool bServerOnlyReplicaObserved)
+{
+	if (auto* Fixture = GetWorld()->GetAuthGameMode<AActorPoolNetworkTestGameMode>())
+	{
+		Fixture->ObserveDormancy(*this, Incarnation, bServerOnlyReplicaObserved);
 	}
 }
 
@@ -127,6 +145,7 @@ void AActorPoolNetworkTestGameMode::StartPlay()
 {
 	Super::StartPlay();
 	bTestRelevancy = FParse::Param(FCommandLine::Get(), TEXT("ActorPoolTestRelevancy"));
+	bDormantIdle = FParse::Param(FCommandLine::Get(), TEXT("ActorPoolTestDormant"));
 	UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess READY"));
 }
 
@@ -217,7 +236,7 @@ void AActorPoolNetworkTestGameMode::DisconnectOwner()
 void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController& Controller)
 {
 	UActorPoolSubsystem* Service = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
-	if (!Service || !ActorPool::Net::RegisterAwakeAdapter(*Service))
+	if (!Service || !(bDormantIdle ? ActorPool::Net::RegisterDormantAdapter(*Service) : ActorPool::Net::RegisterAwakeAdapter(*Service)))
 	{
 		Fail(TEXT("No authoritative subsystem or adapter registration failed"));
 		return;
@@ -229,7 +248,7 @@ void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController&
 	Definition.Options.MaxCapacity = 1;
 	Definition.Options.Lifecycle = EActorPoolLifecycleTier::Managed;
 	Definition.Options.NetworkMode = EActorPoolNetworkMode::ReplicatedAuthoritative;
-	Definition.Options.AdapterName = ActorPool::Net::GetAwakeAdapterName();
+	Definition.Options.AdapterName = bDormantIdle ? ActorPool::Net::GetDormantAdapterName() : ActorPool::Net::GetAwakeAdapterName();
 	const FActorPoolRegistrationResult Registration = Service->RegisterPool(Definition);
 	if (!Registration.Succeeded() || Service->PrewarmImmediate(Registration.Id, 1) != 1)
 	{
@@ -273,7 +292,8 @@ void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController&
 }
 
 void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessController& ConnectionOwner,
-	int64 Incarnation, int64 PreviousIncarnation, double PresentedX, double InstigatorX, bool bLocallyOwned, bool bServerOnlyReplicaObserved)
+	int64 Incarnation, int64 PreviousIncarnation, double PresentedX, double InstigatorX, bool bLocallyOwned,
+	bool bServerOnlyReplicaObserved, bool bSameReplica)
 {
 	if (bFinished || !IsValid(Actor))
 	{
@@ -303,6 +323,10 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 		bTransferObservedByNewOwner |= bNewOwner;
 		if (bTransferObservedByPreviousOwner && bTransferObservedByNewOwner)
 		{
+			if (bDormantIdle)
+			{
+				UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess WAKE_OBSERVED"));
+			}
 			UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess TRANSFER_OBSERVED"));
 			DisconnectOwner();
 		}
@@ -323,6 +347,11 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 			return;
 		}
 
+		if (bDormantIdle && Actor->NetDormancy != DORM_DormantAll)
+		{
+			Fail(TEXT("Rapid reuse did not begin from an actor requesting dormancy"));
+			return;
+		}
 		bFirstObserved = true;
 		FActorPoolAcquireParams Params;
 		Params.Owner = &ConnectionOwner;
@@ -350,7 +379,16 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 			Fail(TEXT("Remote reuse convergence or stale request validation mismatch"));
 			return;
 		}
+		if (bDormantIdle && (!bSameReplica || Actor->NetDormancy != DORM_Awake))
+		{
+			Fail(TEXT("Rapid reuse did not wake the actor and update the existing client replica"));
+			return;
+		}
 		bSecondObserved = true;
+		if (bDormantIdle)
+		{
+			UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess IMMEDIATE_WAKE_OBSERVED"));
+		}
 		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess REUSE_OBSERVED"));
 		return;
 	}
@@ -395,8 +433,50 @@ void AActorPoolNetworkTestGameMode::BeginInactiveJoin()
 		return;
 	}
 
+	if (bDormantIdle)
+	{
+		if (Actor->NetDormancy != DORM_DormantAll)
+		{
+			Fail(TEXT("Reset did not request dormant idle state"));
+			return;
+		}
+		bWaitingForDormancy = true;
+		return;
+	}
 	bAwaitingInactiveJoin = true;
 	UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess INACTIVE_READY"));
+}
+
+void AActorPoolNetworkTestGameMode::ObserveDormancy(AActorPoolProcessController& ConnectionOwner,
+	int64 Incarnation, bool bServerOnlyReplicaObserved)
+{
+	if (bFinished || !bWaitingForDormancy)
+	{
+		return;
+	}
+	const bool bFirstPeer = &ConnectionOwner == FirstController.Get();
+	const bool bLatePeer = &ConnectionOwner == LateController.Get();
+	if (!bFirstPeer && !bLatePeer)
+	{
+		return;
+	}
+	const UNetDriver* Driver = GetWorld()->GetNetDriver();
+	const TSharedPtr<FNetworkObjectInfo> Info = Driver ? Driver->GetNetworkObjectList().Find(Actor.Get()) : nullptr;
+	UNetConnection* Connection = ConnectionOwner.GetNetConnection();
+	if (bServerOnlyReplicaObserved || !IsValid(Actor) || Incarnation != Actor->GetPoolIncarnation() || !Info || !Connection || !Info->DormantConnections.Contains(Connection))
+	{
+		Fail(TEXT("Peer or server channel did not converge to inactive dormancy"));
+		return;
+	}
+	bFirstObservedDormant |= bFirstPeer;
+	bLateObservedDormant |= bLatePeer;
+	if (bFirstObservedDormant && bLateObservedDormant)
+	{
+		bWaitingForDormancy = false;
+		bAwaitingInactiveJoin = true;
+		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess DORMANT_OBSERVED"));
+		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess INACTIVE_READY"));
+	}
 }
 
 void AActorPoolNetworkTestGameMode::ObserveInactiveJoin(AActorPoolProcessController& ConnectionOwner,
@@ -433,6 +513,11 @@ void AActorPoolNetworkTestGameMode::ObserveInactiveJoin(AActorPoolProcessControl
 		return;
 	}
 	Lease = Result.Handle;
+	if (bDormantIdle && Actor->NetDormancy != DORM_Awake)
+	{
+		Fail(TEXT("Reuse after dormant observer acknowledgment did not wake"));
+		return;
+	}
 	TransferIncarnation = Actor->GetPoolIncarnation();
 }
 

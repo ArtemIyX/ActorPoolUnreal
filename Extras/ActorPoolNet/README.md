@@ -1,6 +1,6 @@
 # ActorPoolNet
 
-Experimental UE 5.7 companion plugin implementing an authoritative awake lifetime for managed replicated actors. Install this directory beside `ActorPool` under the host project's `Plugins` directory and explicitly enable `ActorPoolNet`.
+Experimental UE 5.7 companion plugin implementing authoritative actor pool lifetimes with awake and opt-in dormant profiles. Install this directory beside `ActorPool` under the host project's `Plugins` directory and explicitly enable `ActorPoolNet`.
 
 ## Register a class
 
@@ -11,7 +11,9 @@ Experimental UE 5.7 companion plugin implementing an authoritative awake lifetim
 5. On the server, validate lease-targeting actions with `IsCurrentPoolAction` using the controller obtained from authenticated server context. Check action-specific permissions separately.
 6. Drain pools and unregister the adapter before unloading the integration. Live reload of the runtime module is disabled.
 
-The conservative protocol keeps the actor awake between leases. It qualifies only classes that can present from a single lifetime snapshot, without independently replicated movement or attachment. Backend support, dedicated/listen sessions, client convergence, dormancy, relevancy, late joins, and network load remain subject to the design's release matrix.
+The default adapter keeps the actor awake between leases. It qualifies only classes that can present from a single lifetime snapshot, without independently replicated movement or attachment.
+
+For generic UE 5.7 networking, opt in with `ActorPool::Net::RegisterDormantAdapter(Subsystem)` and profile adapter `ActorPoolNet.DormantIdle`. Registration requires an authoritative net driver with neither Iris nor a separate replication driver such as Replication Graph. Use a stable, always-relevant class with owner-only relevancy, owner-inherited relevancy, independently replicated movement, attachment, dynamic component resets, and replicated subobjects disabled for the pool. Publish inactive state while awake, finish resetting owner and instigator, and request dormancy. Generic actor channels perform their acknowledgment work before closing as dormant. On the next lease the adapter wakes before owner, instigator, or transform changes. The generic dormant profile has no fixed-time wait for acknowledgment.
 
 The `ActorPool.Net` headless group covers snapshot serialization, lifetime ordering and server-side adapter integration. These tests run without a network connection.
 
@@ -22,4 +24,4 @@ From the ActorPool repository root, exercise generic replication over localhost 
     -Relevancy -PacketLagMs 60 -PacketLossPercent 5
 ```
 
-The runner uses both listen and dedicated modes by default. Use `-Mode Listen` or `-Mode Dedicated` for one mode. It synthesizes the build project in temporary storage, verifies any requested packet settings in each peer log, and retains logs under the printed output path.
+The runner uses the default awake adapter and both listen and dedicated modes. Add `-DormantIdle` to qualify the generic dormant path. That run requires per-connection server dormancy and both existing clients to observe the retained inactive replica before testing wake. It also checks rapid release/reacquire before a client can observe the intermediate inactive state. Use `-Mode Listen` or `-Mode Dedicated` for one mode. It synthesizes the build project in temporary storage, verifies any requested packet settings in each peer log, and retains logs under the printed output path.

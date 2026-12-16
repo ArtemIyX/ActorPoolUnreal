@@ -37,7 +37,10 @@ public:
 
 	UFUNCTION(Server, Reliable)
 	void ServerObservePoolSnapshot(int64 Incarnation, int64 PreviousIncarnation, double PresentedX,
-		double InstigatorX, bool bLocallyOwned, bool bServerOnlyReplicaObserved);
+		double InstigatorX, bool bLocallyOwned, bool bServerOnlyReplicaObserved, bool bSameReplica);
+
+	UFUNCTION(Server, Reliable)
+	void ServerObservePoolDormancy(int64 Incarnation, bool bServerOnlyReplicaObserved);
 
 	UFUNCTION(Server, Reliable)
 	void ServerObserveInactivePoolSnapshot(int64 Incarnation, bool bServerOnlyReplicaObserved);
@@ -49,7 +52,9 @@ public:
 	void ClientDisconnectForPoolFixture();
 
 private:
+	TWeakObjectPtr<AActorPoolNetTestActor> PreviousReplica;
 	int64 LastObservedIncarnation = 0;
+	int64 LastDormantIncarnation = 0;
 	bool bReportedRemoval = false;
 	bool bSawServerOnlyReplica = false;
 	bool bReportedInactiveJoin = false;
@@ -67,7 +72,9 @@ public:
 	virtual void Logout(AController* Exiting) override;
 
 	void ObservePoolSnapshot(AActorPoolProcessController& ConnectionOwner, int64 Incarnation,
-		int64 PreviousIncarnation, double PresentedX, double InstigatorX, bool bLocallyOwned, bool bServerOnlyReplicaObserved);
+		int64 PreviousIncarnation, double PresentedX, double InstigatorX, bool bLocallyOwned,
+		bool bServerOnlyReplicaObserved, bool bSameReplica);
+	void ObserveDormancy(AActorPoolProcessController& ConnectionOwner, int64 Incarnation, bool bServerOnlyReplicaObserved);
 	void ObserveInactiveJoin(AActorPoolProcessController& ConnectionOwner, int64 Incarnation, bool bServerOnlyReplicaObserved);
 	void ObservePoolReplicaGone(AActorPoolProcessController& ConnectionOwner, int64 LastIncarnation, bool bServerOnlyReplicaObserved);
 
@@ -103,6 +110,10 @@ private:
 	int64 SecondIncarnation = 0;
 	int64 ThirdIncarnation = 0;
 	int64 TransferIncarnation = 0;
+	bool bDormantIdle = false;
+	bool bWaitingForDormancy = false;
+	bool bFirstObservedDormant = false;
+	bool bLateObservedDormant = false;
 	bool bAwaitingInactiveJoin = false;
 	bool bTransferObservedByPreviousOwner = false;
 	bool bTransferObservedByNewOwner = false;

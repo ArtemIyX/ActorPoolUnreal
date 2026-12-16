@@ -5,6 +5,7 @@ param(
 	[ValidateSet('Listen', 'Dedicated')]
 	[string[]] $Mode = @('Listen', 'Dedicated'),
 	[switch] $Relevancy,
+	[switch] $DormantIdle,
 	[ValidateRange(0, 1000)]
 	[int] $PacketLagMs = 0,
 	[ValidateRange(0, 25)]
@@ -35,6 +36,9 @@ function Start-PoolPeer {
 		'-ExecCmds=t.MaxFPS 40', "-AbsLog=$Log")
 	if ($Relevancy) {
 		$Options += '-ActorPoolTestRelevancy'
+	}
+	if ($DormantIdle) {
+		$Options += '-ActorPoolTestDormant'
 	}
 	if ($PacketLagMs -gt 0) {
 		$Options += "-PktLag=$PacketLagMs"
@@ -112,7 +116,11 @@ try {
 			Wait-PoolMarker -Marker INACTIVE_READY -Log $ServerLog
 			Start-PoolPeer -Arguments @($ClientUrl, '-game', '-ActorPoolPeer=Inactive') -Log (Join-Path $Logs 'inactive-client.log')
 			Wait-PoolMarker -Marker PASS -Log $ServerLog
-			foreach ($Checkpoint in @('INACTIVE_JOIN_OBSERVED', 'TRANSFER_OBSERVED', 'OWNER_DISCONNECTED', 'SERVER_ONLY_ABSENT', 'DRAIN_OBSERVED')) {
+			$Checkpoints = @('INACTIVE_JOIN_OBSERVED', 'TRANSFER_OBSERVED', 'OWNER_DISCONNECTED', 'SERVER_ONLY_ABSENT', 'DRAIN_OBSERVED')
+			if ($DormantIdle) {
+				$Checkpoints += @('IMMEDIATE_WAKE_OBSERVED', 'DORMANT_OBSERVED', 'WAKE_OBSERVED')
+			}
+			foreach ($Checkpoint in $Checkpoints) {
 				if (-not (Select-String -LiteralPath $ServerLog -Pattern "ActorPoolNetProcess $Checkpoint" -SimpleMatch -Quiet)) {
 					throw "Required checkpoint $Checkpoint missing in $ServerLog"
 				}
