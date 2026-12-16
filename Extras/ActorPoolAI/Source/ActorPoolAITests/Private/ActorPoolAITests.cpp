@@ -7,11 +7,15 @@ IMPLEMENT_MODULE(FDefaultModuleImpl, ActorPoolAITests)
 	#include "ActorPoolAIAdapter.h"
 	#include "ActorPoolAITestActors.h"
 	#include "ActorPoolSubsystem.h"
+	#include "Components/BoxComponent.h"
 	#include "Engine/Engine.h"
 	#include "Engine/TargetPoint.h"
 	#include "Engine/World.h"
 	#include "GameFramework/WorldSettings.h"
 	#include "Misc/AutomationTest.h"
+	#include "Navigation/PathFollowingComponent.h"
+	#include "NavigationSystem.h"
+	#include "NavMesh/NavMeshBoundsVolume.h"
 
 namespace
 {
@@ -123,6 +127,185 @@ bool FActorPoolAIPossessionTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("Failed reset invalidates active lease"), Service->Resolve(Next.Handle));
 	TestEqual(TEXT("Failed pair releases pawn quota"), Service->GetStats(Registration.Id).Live, 0);
 	TestTrue(TEXT("Retiring the pair preserves storage invariants"), Service->ValidatePool(Registration.Id));
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FActorPoolAIMovementFrames, TFunction<bool()>, TickFixture);
+bool FActorPoolAIMovementFrames::Update()
+{
+	return TickFixture();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPoolAIPathFollowingTest, "ActorPool.AI.PathFollowingReuse",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FActorPoolAIPathFollowingTest::RunTest(const FString& Parameters)
+{
+	const TSharedRef<FWorldFixture> Fixture = MakeShared<FWorldFixture>();
+	UWorld* World = Fixture->World;
+	UActorPoolSubsystem* Service = Fixture->Service;
+	if (!TestNotNull(TEXT("World actor pool service"), Service)
+		|| !TestTrue(TEXT("Register authority AI adapter"), ActorPoolAI::RegisterAdapter(*Service)))
+	{
+		return false;
+	}
+
+	UActorPoolAITestNavigationSystem* Navigation = NewObject<UActorPoolAITestNavigationSystem>(World);
+	Navigation->SelectFixtureAgent();
+	World->SetNavigationSystem(Navigation);
+	AActor* Floor = World->SpawnActor<AActor>();
+	ANavMeshBoundsVolume* Volume = World->SpawnActor<ANavMeshBoundsVolume>();
+	if (!TestNotNull(TEXT("Floor actor"), Floor) || !TestNotNull(TEXT("Navigation bounds volume"), Volume))
+	{
+		return false;
+	}
+
+	UBoxComponent* FloorGeometry = NewObject<UBoxComponent>(Floor);
+	Floor->SetRootComponent(FloorGeometry);
+	FloorGeometry->SetBoxExtent(FVector(1000.0, 1000.0, 50.0));
+	FloorGeometry->SetCollisionProfileName(TEXT("BlockAll"));
+	FloorGeometry->RegisterComponent();
+	Floor->SetActorLocation(FVector(0.0, 0.0, -50.0));
+
+	UBoxComponent* Bounds = NewObject<UBoxComponent>(Volume);
+	Bounds->SetupAttachment(Volume->GetRootComponent());
+	Bounds->SetBoxExtent(FVector(900.0, 900.0, 200.0));
+	Bounds->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Bounds->SetCanEverAffectNavigation(false);
+	Bounds->RegisterComponent();
+	Navigation->OnNavigationBoundsUpdated(Volume);
+	AActorPoolAITestNavMesh* Mesh = World->SpawnActor<AActorPoolAITestNavMesh>();
+	if (!TestNotNull(TEXT("Spawn a runtime Recast navmesh for the fixture agent"), Mesh))
+	{
+		return false;
+	}
+	Mesh->ConfigureFixture(Navigation->GetDefaultSupportedAgentConfig());
+	FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::GameMode);
+	Navigation->Build();
+	if (!TestTrue(TEXT("Registered the runtime Recast navmesh"), Mesh->IsRegistered()))
+	{
+		return false;
+	}
+
+	const FVector Start(0.0, 0.0, 45.0);
+	FNavLocation ProjectedStart;
+	if (!TestTrue(TEXT("Runtime navmesh covers the fixture floor"), Navigation->ProjectPointToNavigation(Start, ProjectedStart)))
+	{
+		return false;
+	}
+
+	const FActorPoolRegistrationResult Registration = Fixture->Register(AActorPoolAIPathPawn::StaticClass());
+	if (!TestTrue(TEXT("Register path-following pawn pool"), Registration.Succeeded())
+		|| !TestEqual(TEXT("Prewarm a pawn without assigning a controller"), Service->PrewarmImmediate(Registration.Id, 1), 1))
+	{
+		return false;
+	}
+
+	FActorPoolAcquireParams Params;
+	Params.Transform.SetLocation(Start);
+	const auto First = Service->Acquire<AActorPoolAIPathPawn>(Registration.Id, Params);
+	if (!TestTrue(FString::Printf(TEXT("Acquire path-following pawn (%s)"), *UEnum::GetValueAsString(First.Error)), First.Succeeded()))
+	{
+		return false;
+	}
+	AActorPoolAIPathPawn* Pawn = First.Actor;
+	AActorPoolAITestController* Controller = Cast<AActorPoolAITestController>(Pawn->GetController());
+	if (!TestNotNull(TEXT("Supported controller possesses the path-following pawn"), Controller))
+	{
+		return false;
+	}
+
+	UPathFollowingComponent* Following = Controller->GetPathFollowingComponent();
+	if (!TestNotNull(TEXT("Controller has a path-following component"), Following))
+	{
+		return false;
+	}
+	const auto BeginMove = [Controller, Mesh, this](const FVector& Destination) {
+		FAIMoveRequest Request(Destination);
+		Request.SetUsePathfinding(true);
+		Request.SetAllowPartialPath(false);
+		FNavPathSharedPtr Path;
+		const FPathFollowingRequestResult Result = Controller->MoveTo(Request, &Path);
+		TestTrue(TEXT("Navigation accepted a real Recast path"), Result.Code == EPathFollowingRequestResult::RequestSuccessful && Path.IsValid() && Path->GetNavigationDataUsed() == Mesh);
+		return Result.MoveId;
+	};
+	const FAIRequestID FirstMove = BeginMove(FVector(650.0, 0.0, 0.0));
+	if (!FirstMove.IsValid())
+	{
+		return false;
+	}
+
+	enum class EPhase : uint8
+	{
+		FirstMove,
+		Idle,
+		SecondMove
+	};
+	ADD_LATENT_AUTOMATION_COMMAND(FActorPoolAIMovementFrames(
+		[this, Fixture, Service, Pool = Registration.Id, FirstHandle = First.Handle, Params, Start, Pawn, Controller, Following,
+			BeginMove, FirstMove, Phase = EPhase::FirstMove, Frame = 0, IdleLocation = FVector::ZeroVector, NextHandle = FActorPoolHandle()]() mutable {
+			Fixture->World->Tick(LEVELTICK_All, 1.0f / 30.0f);
+			if (++Frame < 12)
+			{
+				return false;
+			}
+			Frame = 0;
+
+			if (Phase == EPhase::FirstMove)
+			{
+				TestTrue(TEXT("First lease advances on its path"), Pawn->GetActorLocation().X > Start.X + 10.0);
+				TestEqual(TEXT("First path remains in progress"), Following->GetStatus(), EPathFollowingStatus::Moving);
+
+				bool bAbortedWhilePossessed = false;
+				int32 FirstCompletionCount = 0;
+				const FDelegateHandle CompletionBinding = Following->OnRequestFinished.AddLambda([&](FAIRequestID Finished, const FPathFollowingResult& Result) {
+					if (Finished == FirstMove)
+					{
+						++FirstCompletionCount;
+						bAbortedWhilePossessed = Result.Code == EPathFollowingResult::Aborted
+							&& Controller->GetPawn() == Pawn && Pawn->GetController() == Controller;
+					}
+				});
+				const EActorPoolReleaseResult Released = Service->Release(FirstHandle, EActorPoolReleaseReason::Completed);
+				Following->OnRequestFinished.Remove(CompletionBinding);
+				if (!TestEqual(TEXT("Releasing a moving pawn recycles it"), Released, EActorPoolReleaseResult::Released))
+				{
+					return true;
+				}
+				TestEqual(TEXT("The old request completed once"), FirstCompletionCount, 1);
+				TestTrue(TEXT("The old path aborted while the pawn was still possessed"), bAbortedWhilePossessed);
+				TestNull(TEXT("Released pawn is unpossessed"), Pawn->GetController());
+				TestEqual(TEXT("Path following is idle during the free interval"), Following->GetStatus(), EPathFollowingStatus::Idle);
+				IdleLocation = Pawn->GetActorLocation();
+				Phase = EPhase::Idle;
+				return false;
+			}
+
+			if (Phase == EPhase::Idle)
+			{
+				TestEqual(TEXT("Released pawn stops moving"), Pawn->GetActorLocation(), IdleLocation);
+				const auto Next = Service->Acquire<AActorPoolAIPathPawn>(Pool, Params);
+				if (!TestTrue(TEXT("Reacquire the same pawn and retained controller"), Next.Succeeded() && Next.Actor == Pawn && Pawn->GetController() == Controller))
+				{
+					return true;
+				}
+				TestNull(TEXT("The old lease cannot resolve the reused pawn"), Service->Resolve(FirstHandle));
+				TestEqual(TEXT("No old path follows the pawn into the new lease"), Following->GetStatus(), EPathFollowingStatus::Idle);
+				const FAIRequestID NewMove = BeginMove(FVector(0.0, 650.0, 0.0));
+				TestTrue(TEXT("A distinct path request belongs to the new lease"), NewMove.IsValid() && NewMove != FirstMove);
+				NextHandle = Next.Handle;
+				Phase = EPhase::SecondMove;
+				return false;
+			}
+
+			TestTrue(TEXT("New lease advances toward the new destination"), Pawn->GetActorLocation().Y > Start.Y + 10.0);
+			TestTrue(TEXT("New lease does not resume its prior path"), FMath::IsNearlyEqual(Pawn->GetActorLocation().X, Start.X, 1.0));
+			TestEqual(TEXT("New path remains in progress"), Following->GetStatus(), EPathFollowingStatus::Moving);
+			TestEqual(TEXT("Second lease releases cleanly"), Service->Release(NextHandle, EActorPoolReleaseReason::Completed),
+				EActorPoolReleaseResult::Released);
+			TestTrue(TEXT("Pool remains internally valid"), Service->ValidatePool(Pool));
+			return true;
+		}));
 	return true;
 }
 

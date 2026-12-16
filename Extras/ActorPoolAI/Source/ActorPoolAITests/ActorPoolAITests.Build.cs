@@ -6,7 +6,7 @@ public class ActorPoolAITests : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		CppStandard = CppStandardVersion.Cpp20;
-		PrivateDependencyModuleNames.AddRange(
-			new[] { "Core", "CoreUObject", "Engine", "AIModule", "ActorPool", "ActorPoolAI" });
+		PrivateDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "AIModule",
+													  "NavigationSystem", "ActorPool", "ActorPoolAI" });
 	}
 }

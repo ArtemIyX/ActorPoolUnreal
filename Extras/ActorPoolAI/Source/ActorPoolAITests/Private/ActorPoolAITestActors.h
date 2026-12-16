@@ -2,6 +2,8 @@
 
 #include "ActorPoolAIController.h"
 #include "ActorPoolAIPawn.h"
+#include "NavigationSystem.h"
+#include "NavMesh/RecastNavMesh.h"
 #include "ActorPoolAITestActors.generated.h"
 
 UCLASS()
@@ -32,6 +34,40 @@ class AActorPoolAITestPawn : public AActorPoolAIPawn
 
 public:
 	AActorPoolAITestPawn();
+};
+
+class UPawnMovementComponent;
+
+UCLASS(Transient)
+class AActorPoolAIPathPawn final : public AActorPoolAITestPawn
+{
+	GENERATED_BODY()
+
+public:
+	AActorPoolAIPathPawn();
+	UPawnMovementComponent* GetMovementComponent() const override;
+
+private:
+	UPROPERTY()
+	TObjectPtr<UPawnMovementComponent> Movement;
+};
+
+UCLASS(Transient)
+class AActorPoolAITestNavMesh final : public ARecastNavMesh
+{
+	GENERATED_BODY()
+
+public:
+	void ConfigureFixture(const FNavDataConfig& Config);
+};
+
+UCLASS(Transient)
+class UActorPoolAITestNavigationSystem final : public UNavigationSystemV1
+{
+	GENERATED_BODY()
+
+public:
+	void SelectFixtureAgent();
 };
 
 UCLASS()
