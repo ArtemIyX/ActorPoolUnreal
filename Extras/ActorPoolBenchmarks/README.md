@@ -58,3 +58,28 @@ The earlier UE 5.7.4 package used the same workload matrix before the raw collis
 | Development | `ATriggerBox` | 20.155 | 5.317 | 17.219 |
 | Shipping | `ATargetPoint` | 7.092 | 0.745 | 5.892 |
 | Shipping | `ATriggerBox` | 14.189 | 3.359 | 12.459 |
+
+## Diagnostics allocation probe
+
+Use an engine with Memory Trace and CPU Profiler Trace enabled. On Win64, the Development Editor target provides both. Build and retain a temporary fixture with `-Companion ActorPoolBenchmarks -SkipAutomation -KeepFixture`. Launch both passes in game mode through the same fixture.
+
+```powershell
+$Editor = Join-Path $EngineRoot 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
+$Common = @($FixtureProject, '/Engine/Maps/Entry', '-game', '-Unattended',
+    '-NoP4', '-NullRHI', '-NoSound', '-NoSplash', '-notraceserver')
+$Trace = Join-Path $ProbeDirectory 'allocations.utrace'
+$Probe = Join-Path $ProbeDirectory 'probe.json'
+$Analysis = Join-Path $ProbeDirectory 'analysis.json'
+
+& $Editor @Common -ActorPoolDiagnosticsProbe -trace=memalloc,callstack,module `
+    "-tracefile=$Trace" "-ActorPoolDiagnosticsReport=$Probe"
+
+& $Editor @Common -ActorPoolDiagnosticsAnalyze "-ActorPoolTraceInput=$Trace" `
+    "-ActorPoolDiagnosticsReport=$Probe" "-ActorPoolDiagnosticsAnalysis=$Analysis"
+```
+
+Set `$EngineRoot` to the Unreal installation directory, `$FixtureProject` to the retained `.uproject`, and `$ProbeDirectory` to an existing output directory. Both commands must exit with code zero, with `passed: true` in the analysis report. Capture and analysis run in separate processes. The `.utrace` can exceed 200 MiB.
+
+Each measurement window runs 256 acquire/resolve/release/stale-resolve iterations on a single prewarmed `ATargetPoint`, followed by one pool scheduler tick. Both modes verify actor identity, lease state, pool counters, and pool invariants. CPU tracing starts disabled, then enables for the control. CSV capture stays off. Four malloc/free canaries bound the measurement windows. The analyzer checks their address, size, order, and common thread and counts live and freed allocation events between each pair.
+
+UE 5.7.4 Win64 Development Editor with NullRHI found all four canaries among 10,997,656 allocation events, observed zero game-thread allocation events in each measured window, and passed both modes' semantics checks. The measured scope is warmed game-thread runtime for this actor and workload. Startup, cold creation, other threads, and active CSV capture are outside that measurement.

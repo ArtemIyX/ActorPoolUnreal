@@ -1,3 +1,4 @@
+#include "ActorPoolBenchmarksDiagnostics.h"
 #include "ActorPoolSubsystem.h"
 #include "Dom/JsonObject.h"
 #include "Engine/TargetPoint.h"
@@ -73,6 +74,10 @@ class FActorPoolBenchmarksModule final : public IModuleInterface
 public:
 	void StartupModule() override
 	{
+		if (Diagnostics.StartIfRequested())
+		{
+			return;
+		}
 		if (!FParse::Param(FCommandLine::Get(), TEXT("ActorPoolBenchmark")))
 		{
 			return;
@@ -98,6 +103,7 @@ public:
 
 	void ShutdownModule() override
 	{
+		Diagnostics.Stop();
 		FWorldDelegates::OnWorldTickStart.Remove(TickHandle);
 		FCoreUObjectDelegates::GetPostGarbageCollect().Remove(GcHandle);
 	}
@@ -359,6 +365,7 @@ private:
 
 	void Finish(const FString& Error) { Finish(*Error); }
 
+	FActorPoolBenchmarksDiagnostics Diagnostics;
 	FDelegateHandle TickHandle;
 	FDelegateHandle GcHandle;
 	TWeakObjectPtr<UWorld> BenchmarkWorld;
