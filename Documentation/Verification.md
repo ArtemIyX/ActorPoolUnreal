@@ -25,6 +25,7 @@ The Unreal harness generates its project in a temporary directory. Unit fixtures
 | Design case | Evidence in the 28-test run | Scope |
 | --- | --- | --- |
 | T15 | `SelfReleaseAndProviderDrain` | A self-release requested during prepare skips initialization and enable, runs reset once, and yields no active lease. |
+| T16 | `CrossPoolReentrancy` | Recursive acquire of a different pool is rejected from the prepare callback. A deferred cold acquire then grows the target from 256 leased slots to a second page while preserving the outer and all earlier target leases. The non-unity test passed at `APR16/8d37b9585d2744fd8f98ccb386290de6/automation/index.json`. |
 | T22 | `OverlapCallbacks` | Actual overlap callbacks observe the committed lease on enable and an invalidated lease on disable. Warm reuse at the same transform emits a new begin callback with a new generation. The Win64 non-unity run passed at `APOverlap/83972c97f43e4210b3d8a46fa67e6f6b/automation/index.json`. |
 | T23 | `LeaseVelocityAndFence`, `UnmanagedSimulationRejected` | A real Chaos body stops simulating and colliding before a managed readiness fence and reuses the same actor with cleared linear and angular velocity. SafeBasic rejects the unmanaged simulating actor. Both focused tests passed. |
 | T27 | `PauseAndDilation` | Real-time expiry proceeds on a paused world tick. Game-time expiry follows the resumed world clock and time dilation. |
