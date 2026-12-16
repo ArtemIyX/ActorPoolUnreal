@@ -10,6 +10,8 @@ param(
 	[string[]] $Companion = @(),
 	[ValidateRange(1, 3600)]
 	[int] $EditorTimeoutSeconds = 600,
+	[ValidateRange(1, 3600)]
+	[int] $StressSeconds = 3,
 	[ValidatePattern('^[A-Za-z0-9._]+$')]
 	[string] $Filter = 'ActorPool',
 
@@ -41,9 +43,21 @@ function Invoke-Unreal {
 	param([string] $Executable, [string[]] $Arguments)
 
 	Write-Host "Running $Executable $($Arguments -join ' ')"
-	& $Executable @Arguments
-	if ($LASTEXITCODE -ne 0) {
-		throw "$Executable exited with code $LASTEXITCODE"
+	$StartInfo = [System.Diagnostics.ProcessStartInfo]::new()
+	$StartInfo.FileName = Join-Path ([System.Environment]::SystemDirectory) 'cmd.exe'
+	$StartInfo.UseShellExecute = $false
+	$StartInfo.CreateNoWindow = $true
+	$QuotedArguments = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+	$StartInfo.Arguments = '/d /v:off /s /c ""' + $Executable + '" ' + $QuotedArguments + '"'
+	$Process = [System.Diagnostics.Process]::Start($StartInfo)
+	try {
+		$Process.WaitForExit()
+		if ($Process.ExitCode -ne 0) {
+			throw "$Executable exited with code $($Process.ExitCode)"
+		}
+	}
+	finally {
+		$Process.Dispose()
 	}
 }
 
@@ -185,9 +199,17 @@ public class ActorPoolHostEditorTarget : TargetRules
 						Copy-Item -LiteralPath $Source -Destination $InstalledCompanion -Recurse
 					}
 				}
-				$Descriptor.Plugins += @{ Name = $Name; Enabled = $true }
+				$Descriptor.Plugins += [ordered]@{ Name = $Name; Enabled = $true }
 			}
-			$Descriptor | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Project -Encoding UTF8
+			$DescriptorJson = $Descriptor | ConvertTo-Json -Depth 10
+			$IndentWidth = [regex]::Match($DescriptorJson, '(?m)^ +(?=")').Length
+			if ($IndentWidth -gt 0) {
+				$DescriptorJson = [regex]::Replace($DescriptorJson, '(?m)^ +', {
+					param($Indent)
+					return ("`t" * [int]($Indent.Length / $IndentWidth))
+				})
+			}
+			[System.IO.File]::WriteAllText($Project, $DescriptorJson + [Environment]::NewLine)
 		}
 	}
 
@@ -208,7 +230,7 @@ public class ActorPoolHostEditorTarget : TargetRules
 		$EditorLog = Join-Path $Run 'editor.log'
 		$EditorArguments = @($Project, '-Unattended', '-NoP4', '-NullRHI', '-NoSound', '-NoSplash',
 			"-ExecCmds=Automation RunTests $Filter", '-TestExit=Automation Test Queue Empty',
-			"-ReportExportPath=$ReportDirectory", "-AbsLog=$EditorLog")
+			"-ReportExportPath=$ReportDirectory", "-AbsLog=$EditorLog", "-ActorPoolStressSeconds=$StressSeconds")
 		Invoke-HeadlessUnreal $Editor $EditorArguments $EditorLog
 
 		$ReportPath = Join-Path $ReportDirectory 'index.json'
@@ -236,7 +258,7 @@ public class ActorPoolHostEditorTarget : TargetRules
 				"-Log=$GameBuildLog", '-Unattended', '-NoHotReloadFromIDE', '-WaitMutex')
 			Invoke-Unreal $AutomationTool @('BuildCookRun', "-project=$Project", '-platform=Win64',
 				"-clientconfig=$Configuration", '-skipbuild', '-nocompileeditor', '-cook', '-stage', '-pak', '-archive',
-				"-archivedirectory=$Stage", '-map=/Engine/Maps/Entry', '-unattended', '-nop4', '-nullrhi')
+				"-archivedirectory=$Stage", '-map=/Engine/Maps/Entry', '-unattended', '-nop4', '-nullrhi', '-WaitForUATMutex')
 			$Receipts = @(Get-ChildItem -LiteralPath (Join-Path $Fixture 'Binaries/Win64') -Filter '*.target' |
 				Where-Object { (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).Configuration -eq $Configuration -and $_.BaseName -notlike '*Editor*' })
 			if ($Receipts.Count -eq 0) {
