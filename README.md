@@ -1,45 +1,30 @@
-# Actor Pool Plugin for Unreal Engine 5.3.2+
+# ActorPool for Unreal Engine
 
-## Overview
+ActorPool 2.0 is a lease-based pooling runtime for Unreal Engine 5.7 and C++20. Each Game or PIE world owns its pools through `UActorPoolSubsystem`. A physical actor can serve many logical lifetimes. An acquire returns a borrowed actor and a handle that identifies exactly one of those lifetimes.
 
-The ActorPool plugin provides a flexible and efficient system for managing a pool of reusable actors in Unreal Engine. 
-By utilizing an object pooling pattern, this plugin allows developers to optimize performance by reusing actors instead of repeatedly spawning and destroying them.
-The plugin is written in C++ and is fully customizable via Blueprints, making it suitable for both programmers and designers.
+- [Quick start](Documentation/QuickStart.md) for C++ and Blueprint
+- [Lifecycle and eligibility](Documentation/Lifecycle.md) for reusable actors and custom adapters
+- [Migration from 1.x](Documentation/Migration.md) for existing C++ and Blueprint content
+- [Changelog](CHANGELOG.md)
 
-## Features
+## 2.0 development status
 
-- Object Pooling: Efficiently manage a pool of actors to reduce instantiation overhead.
-- Blueprint Support: Functions like GetActorFromPool, ReturnActor, and MakeActor are exposed to Blueprints for easy customization.
-- Network Replication: The pool and active actor lists are replicated for multiplayer compatibility.
-- Customizable Pool Initialization: Configure pool size, initialization behavior, and spawning options via Blueprint properties.
-- Extensible: Override MakeActor and InitializePool in C++ or Blueprints to tailor actor creation and pool setup.
+The core targets local and server-only pools of non-replicated actors. Pool state and leases are world-local. Replicated actor pooling requires a separately qualified companion integration.
 
-## C++ Example
+The development build has passed UE 5.7 Win64 Development Editor and headless pool automation for lease reuse, lifecycle, Blueprint contracts, and external invalidation. The release matrix separately tracks cooked builds, additional platforms, and networking backends.
 
-```C++
-// Example of using the pool in C++
-AAbstractActorPool* Pool = GetWorld()->SpawnActor<AAbstractActorPool>();
-AActor* PooledActor = Pool->GetActorFromPool();
-if (PooledActor)
-{
-    // Use the actor (e.g., set location, activate behavior)
-    PooledActor->SetActorLocation(FVector(100, 100, 100));
-}
+## Build and test
 
-// When done, return the actor to the pool
-Pool->ReturnActor(PooledActor);
+Install Unreal Engine 5.7 and its supported Win64 C++ toolchain. Run the headless verifier in PowerShell from the plugin root.
+
+```powershell
+.\Tests\Scripts\Verify-ActorPool.ps1 -EngineRoot 'C:\Path\To\UE_5.7'
 ```
 
-## Limitations
+The verifier creates a temporary host project, builds its Development Editor target, runs ActorPool automation and writes logs and a structured report beneath the output folder it prints. Pass `-Project` and `-EditorTarget` to use an existing host. Pass `-Package` to exercise packaging with the temporary fixture. The test module is uncooked-only.
 
-- Actors in the pool must implement the **IPoolable** interface to ensure proper activation and deactivation.
-- The plugin assumes actors are lightweight and suitable for pooling. Heavy actors with complex initialization may require additional optimization.
-- Network replication is supported, but ensure proper testing in multiplayer scenarios to avoid synchronization issues.
-
-## Support
-
-For issues, feature requests, or contributions, please contact the plugin developer or submit an issue on the project's repository.
+Report issues with the engine version, platform, actor class and lifecycle tier, relevant profile settings, and enough detail to reproduce a lease or capacity problem. [Project repository](https://github.com/ArtemIyX/ActorPoolUnreal)
 
 ## License
 
-This plugin is provided under the MIT License. See the LICENSE file for details.
+[MIT](LICENSE)

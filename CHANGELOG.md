@@ -1,0 +1,18 @@
+# Changelog
+
+## Unreleased — 2.0
+
+- Replace manager-actor pooling with a world subsystem and registered pool definitions. Lease handles include a world epoch and acquisition generation.
+- Configure retention, admission, placement, and lifecycle through profiles. Add bounded prewarm, batch operations, lifetime expiration, and idle retirement.
+- Expose Blueprint acquire, resolve, release, preload, prewarm, and stats. Acquire returns a structured outcome and an opaque lease.
+- Add an uncooked automation module and a headless Win64 verifier that creates its host project at runtime.
+
+### Breaking changes
+
+- Replace pointer-only return with lease release and migrate Blueprint assets using the [1.x migration procedure](Documentation/Migration.md).
+- Replace replicated pool membership lists with world-local bookkeeping. The core accepts non-replicated Local and ServerOnly actors.
+- Target Unreal Engine 5.7 and C++20. The verified build and networking matrix is a release deliverable.
+
+## 1.x
+
+The original runtime used Blueprintable `AAbstractActorPool` actors and the `IPoolable` lifecycle interface. The migration guide records their replacement APIs.
