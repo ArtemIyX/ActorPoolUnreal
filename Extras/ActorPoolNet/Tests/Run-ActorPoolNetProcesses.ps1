@@ -120,7 +120,8 @@ try {
 			Wait-PoolMarker -Marker INACTIVE_READY -Log $ServerLog
 			Start-PoolPeer -Arguments @($ClientUrl, '-game', '-ActorPoolPeer=Inactive') -Log (Join-Path $Logs 'inactive-client.log')
 			Wait-PoolMarker -Marker PASS -Log $ServerLog
-			$Checkpoints = @('INACTIVE_JOIN_OBSERVED', 'TRANSFER_OBSERVED', 'OWNER_DISCONNECTED', 'SERVER_ONLY_ABSENT', 'DRAIN_OBSERVED')
+			$Checkpoints = @('INACTIVE_JOIN_OBSERVED', 'TRANSFER_OBSERVED', 'FREE_TRIM_REQUESTED',
+				'FREE_REPLICA_TRIMMED', 'OWNER_DISCONNECTED', 'SERVER_ONLY_ABSENT', 'DRAIN_OBSERVED')
 			if ($DormantIdle) {
 				$Checkpoints += @('IMMEDIATE_WAKE_OBSERVED', 'DORMANT_OBSERVED', 'WAKE_OBSERVED')
 			}

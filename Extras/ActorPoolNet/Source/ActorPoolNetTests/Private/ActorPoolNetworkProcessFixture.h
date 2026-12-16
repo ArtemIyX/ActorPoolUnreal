@@ -46,6 +46,9 @@ public:
 	void ServerObservePoolMotion(int64 Incarnation, double PresentedX);
 
 	UFUNCTION(Server, Reliable)
+	void ServerObserveTrimProbe(int64 TrimIncarnation, int64 SurvivingIncarnation, bool bGone, bool bServerOnlyReplicaObserved);
+
+	UFUNCTION(Server, Reliable)
 	void ServerObserveInactivePoolSnapshot(int64 Incarnation, bool bServerOnlyReplicaObserved);
 
 	UFUNCTION(Server, Reliable)
@@ -56,10 +59,13 @@ public:
 
 private:
 	TWeakObjectPtr<AActorPoolNetTestActor> PreviousReplica;
+	TWeakObjectPtr<AActorPoolNetTestActor> TrimReplica;
+	int64 ObservedTrimIncarnation = 0;
 	int64 LastObservedIncarnation = 0;
 	int64 LastDormantIncarnation = 0;
 	double LastObservedMotionX = 0.0;
 	bool bReportedRemoval = false;
+	bool bReportedTrimRemoval = false;
 	bool bSawServerOnlyReplica = false;
 	bool bReportedInactiveJoin = false;
 };
@@ -80,6 +86,8 @@ public:
 		bool bServerOnlyReplicaObserved, bool bSameReplica);
 	void ObserveDormancy(AActorPoolProcessController& ConnectionOwner, int64 Incarnation, bool bServerOnlyReplicaObserved);
 	void ObserveMotion(AActorPoolProcessController& ConnectionOwner, int64 Incarnation, double PresentedX);
+	void ObserveTrimProbe(AActorPoolProcessController& ConnectionOwner, int64 TrimIncarnation,
+		int64 SurvivingIncarnation, bool bGone, bool bServerOnlyReplicaObserved);
 	void ObserveInactiveJoin(AActorPoolProcessController& ConnectionOwner, int64 Incarnation, bool bServerOnlyReplicaObserved);
 	void ObservePoolReplicaGone(AActorPoolProcessController& ConnectionOwner, int64 LastIncarnation, bool bServerOnlyReplicaObserved);
 
@@ -89,11 +97,15 @@ private:
 	void PublishFixtureMotion(double X);
 	bool StartServerOnlyLease(UActorPoolSubsystem& Service);
 	void BeginInactiveJoin();
+	void StartTrimProbe();
 	void DisconnectOwner();
 	void Fail(const TCHAR* Reason);
 
 	UPROPERTY()
 	TObjectPtr<AActorPoolNetTestActor> Actor;
+
+	UPROPERTY()
+	TObjectPtr<AActorPoolNetTestActor> TrimTarget;
 
 	UPROPERTY()
 	TObjectPtr<AActorPoolProcessController> FirstController;
@@ -112,7 +124,9 @@ private:
 
 	FActorPoolId Pool;
 	FActorPoolHandle Lease;
+	FActorPoolHandle TrimLease;
 	FActorPoolHandle ServerOnlyLease;
+	int64 TrimTargetIncarnation = 0;
 	int64 FirstIncarnation = 0;
 	int64 SecondIncarnation = 0;
 	int64 ThirdIncarnation = 0;
@@ -130,6 +144,11 @@ private:
 	bool bSecondObserved = false;
 	bool bLateObserved = false;
 	bool bTestRelevancy = false;
+	bool bFirstObservedTrimTarget = false;
+	bool bLateObservedTrimTarget = false;
+	bool bFirstObservedTrimRemoval = false;
+	bool bLateObservedTrimRemoval = false;
+	bool bTrimRequested = false;
 	bool bAwaitingOwnerDisconnect = false;
 	bool bAwaitingDrainRemoval = false;
 	bool bFinished = false;

@@ -22,6 +22,7 @@ namespace
 	constexpr double SecondX = 1200.0;
 	constexpr double ThirdX = 1300.0;
 	constexpr double TransferX = 1400.0;
+	constexpr double TrimX = 1500.0;
 	constexpr double OriginalInstigatorX = -120.0;
 	constexpr double TransferredInstigatorX = -240.0;
 
@@ -60,12 +61,31 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 
 	bSawServerOnlyReplica |= static_cast<bool>(TActorIterator<AActorPoolServerOnlyTestActor>(GetWorld()));
 	bool bFoundReplica = false;
+	bool bFoundTrimReplica = false;
+	int64 NewTrimIncarnation = 0;
+	int64 SurvivingIncarnation = 0;
 	for (TActorIterator<AActorPoolNetTestActor> It(GetWorld()); It; ++It)
 	{
-		bFoundReplica = true;
 		AActorPoolNetTestActor& ReplicatedActor = **It;
 		const int64 Incarnation = ReplicatedActor.GetPoolIncarnation();
 		const bool bPresenting = ReplicatedActor.IsCurrentPoolPresentation(Incarnation);
+		const double PresentedX = ReplicatedActor.GetActorLocation().X;
+		if (TrimReplica.Get() == &ReplicatedActor || (bPresenting && FMath::IsNearlyEqual(PresentedX, TrimX)))
+		{
+			TrimReplica = &ReplicatedActor;
+			bFoundTrimReplica = true;
+			if (bPresenting && ObservedTrimIncarnation == 0)
+			{
+				NewTrimIncarnation = Incarnation;
+			}
+			continue;
+		}
+
+		bFoundReplica = true;
+		if (bPresenting && FMath::IsNearlyEqual(PresentedX, TransferX) && PreviousReplica.Get() == &ReplicatedActor)
+		{
+			SurvivingIncarnation = Incarnation;
+		}
 		const bool bSameReplica = PreviousReplica.Get() == &ReplicatedActor;
 		if (bSameReplica && !bPresenting && ReplicatedActor.IsHidden() && Incarnation > LastDormantIncarnation && ReplicatedActor.NetDormancy == DORM_DormantAll && !ReplicatedActor.GetOwner() && !ReplicatedActor.GetInstigator())
 		{
@@ -77,7 +97,6 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 			bReportedInactiveJoin = true;
 			ServerObserveInactivePoolSnapshot(Incarnation, bSawServerOnlyReplica);
 		}
-		const double PresentedX = ReplicatedActor.GetActorLocation().X;
 		if (Incarnation == LastObservedIncarnation && bSameReplica && bPresenting && PresentedX != LastObservedMotionX && (FMath::IsNearlyEqual(PresentedX, MotionX) || FMath::IsNearlyEqual(PresentedX, NextMotionX)))
 		{
 			LastObservedMotionX = PresentedX;
@@ -101,6 +120,16 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 			ServerObservePoolSnapshot(Incarnation, PreviousIncarnation, PresentedX,
 				PresentedInstigator->GetActorLocation().X, bLocallyOwned, bSawServerOnlyReplica, bSameReplica);
 		}
+	}
+	if (NewTrimIncarnation > 0)
+	{
+		ObservedTrimIncarnation = NewTrimIncarnation;
+		ServerObserveTrimProbe(ObservedTrimIncarnation, SurvivingIncarnation, false, bSawServerOnlyReplica);
+	}
+	if (!bFoundTrimReplica && ObservedTrimIncarnation > 0 && !bReportedTrimRemoval)
+	{
+		bReportedTrimRemoval = true;
+		ServerObserveTrimProbe(ObservedTrimIncarnation, SurvivingIncarnation, true, bSawServerOnlyReplica);
 	}
 	if (!bFoundReplica && LastObservedIncarnation > 0 && !bReportedRemoval)
 	{
@@ -131,6 +160,15 @@ void AActorPoolProcessController::ServerObservePoolMotion_Implementation(int64 I
 	if (auto* Fixture = GetWorld()->GetAuthGameMode<AActorPoolNetworkTestGameMode>())
 	{
 		Fixture->ObserveMotion(*this, Incarnation, PresentedX);
+	}
+}
+
+void AActorPoolProcessController::ServerObserveTrimProbe_Implementation(int64 TrimIncarnation, int64 SurvivingIncarnation,
+	bool bGone, bool bServerOnlyReplicaObserved)
+{
+	if (auto* Fixture = GetWorld()->GetAuthGameMode<AActorPoolNetworkTestGameMode>())
+	{
+		Fixture->ObserveTrimProbe(*this, TrimIncarnation, SurvivingIncarnation, bGone, bServerOnlyReplicaObserved);
 	}
 }
 
@@ -248,6 +286,85 @@ bool AActorPoolNetworkTestGameMode::StartServerOnlyLease(UActorPoolSubsystem& Se
 	return true;
 }
 
+void AActorPoolNetworkTestGameMode::StartTrimProbe()
+{
+	UActorPoolSubsystem* Service = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
+	if (!Service || Service->Resolve(Lease) != Actor.Get() || Service->PrewarmImmediate(Pool, 1) != 1)
+	{
+		Fail(TEXT("Could not prewarm a free slot beside the active replicated actor"));
+		return;
+	}
+	FActorPoolAcquireParams Params;
+	Params.Transform.SetLocation(FVector(TrimX, 0.0, 0.0));
+	const FActorPoolAcquireResult Result = Service->Acquire(Pool, Params);
+	TrimTarget = Result.Succeeded() ? Cast<AActorPoolNetTestActor>(Result.Actor) : nullptr;
+	if (!TrimTarget || TrimTarget == Actor || Service->GetStats(Pool).Active != 2)
+	{
+		Fail(TEXT("The trim probe did not create an independent active physical actor in the same pool"));
+		return;
+	}
+	TrimLease = Result.Handle;
+	TrimTargetIncarnation = TrimTarget->GetPoolIncarnation();
+}
+
+void AActorPoolNetworkTestGameMode::ObserveTrimProbe(AActorPoolProcessController& ConnectionOwner,
+	int64 TrimIncarnation, int64 SurvivingIncarnation, bool bGone, bool bServerOnlyReplicaObserved)
+{
+	if (bFinished)
+	{
+		return;
+	}
+	const bool bFirstPeer = &ConnectionOwner == FirstController.Get();
+	const bool bLatePeer = &ConnectionOwner == LateController.Get();
+	if (!bFirstPeer && !bLatePeer)
+	{
+		return;
+	}
+	UActorPoolSubsystem* Service = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
+	if (bServerOnlyReplicaObserved || !Service || TrimIncarnation != TrimTargetIncarnation || SurvivingIncarnation != TransferIncarnation || Service->Resolve(Lease) != Actor.Get())
+	{
+		Fail(TEXT("Network trim checkpoint lost the separate active replica or changed its incarnation"));
+		return;
+	}
+
+	if (!bGone)
+	{
+		bFirstObservedTrimTarget |= bFirstPeer;
+		bLateObservedTrimTarget |= bLatePeer;
+		if (!bTrimRequested && bFirstObservedTrimTarget && bLateObservedTrimTarget)
+		{
+			if (Service->Release(TrimLease, EActorPoolReleaseReason::Completed) != EActorPoolReleaseResult::Released)
+			{
+				Fail(TEXT("Trim probe release did not leave a free actor"));
+				return;
+			}
+			const FActorPoolStats Stats = Service->GetStats(Pool);
+			if (Stats.Live != 2 || Stats.Active != 1 || Stats.Free != 1 || !Service->TrimIdle(Pool, 1))
+			{
+				Fail(TEXT("Explicit trim did not start with one free and one active actor"));
+				return;
+			}
+			bTrimRequested = true;
+			UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess FREE_TRIM_REQUESTED"));
+		}
+		return;
+	}
+
+	const FActorPoolStats Stats = Service->GetStats(Pool);
+	if (!bTrimRequested || IsValid(TrimTarget) || Stats.Live != 1 || Stats.Active != 1 || Stats.Free != 0 || !Service->ValidatePool(Pool))
+	{
+		Fail(TEXT("Trimmed actor remained live or trim changed the active lease or pool accounting"));
+		return;
+	}
+	bFirstObservedTrimRemoval |= bFirstPeer;
+	bLateObservedTrimRemoval |= bLatePeer;
+	if (bFirstObservedTrimRemoval && bLateObservedTrimRemoval)
+	{
+		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess FREE_REPLICA_TRIMMED"));
+		DisconnectOwner();
+	}
+}
+
 void AActorPoolNetworkTestGameMode::DisconnectOwner()
 {
 	bAwaitingOwnerDisconnect = true;
@@ -266,7 +383,8 @@ void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController&
 	FActorPoolDefinition Definition;
 	Definition.ActorClass = bTestMotion ? AActorPoolMotionTestActor::StaticClass() : AActorPoolNetTestActor::StaticClass();
 	Definition.ProfileName = TEXT("NetworkProcessFixture");
-	Definition.Options.MaxCapacity = 1;
+	Definition.Options.MaxCapacity = 2;
+	Definition.Options.ShrinkDelaySec = 0.0;
 	Definition.Options.Lifecycle = EActorPoolLifecycleTier::Managed;
 	Definition.Options.NetworkMode = EActorPoolNetworkMode::ReplicatedAuthoritative;
 	Definition.Options.AdapterName = bDormantIdle ? ActorPool::Net::GetDormantAdapterName() : ActorPool::Net::GetAwakeAdapterName();
@@ -416,7 +534,7 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 				UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess WAKE_OBSERVED"));
 			}
 			UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess TRANSFER_OBSERVED"));
-			DisconnectOwner();
+			StartTrimProbe();
 		}
 		return;
 	}
