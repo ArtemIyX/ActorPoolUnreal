@@ -20,4 +20,10 @@ ActorPool 2.0 changes the ownership model and the Blueprint API. Migrate on a pr
 4. Replace delayed raw actor references with handles. A reused physical pointer can identify a newer logical lifetime. Resolving a lease or rejecting a stale release preserves that distinction.
 5. Verify behavior during streaming removal, travel, teardown, repeated reuse, and exhaustion. Compare pooled and native workloads with equivalent initialization, interaction and cleanup.
 
+## Rockbelt checkout inventory
+
+The local Rockbelt checkout at `7d682336` contains the ActorPool submodule and no project content packages. The inventory searched the project target, source and configuration, and 553 sibling-plugin source, configuration, descriptor, and script files. It found no legacy class, interface, acquire call, or module-dependency references. No `Content` tree appears in the parent repository's local refs.
+
+The three materialized ActorPool packages in the checkout are the 2.0 examples. Their package data references the current poolable interface and profile. The checkout contains no generated asset registry for the parent project. The 1.x baseline at `f74efd1` has no plugin content tree. No local 1.x assets required conversion or resaving. The inventory covers materialized files and local history. Assets in unavailable LFS objects, ignored paths, or remote-only history still need inspection if they are used by a consuming project.
+
 For Blueprint and C++ call sequences, see the [quick start](QuickStart.md). For cancellation and callback rules, use the [lifecycle contract](Lifecycle.md).
