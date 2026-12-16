@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.20)
+project(ActorPoolNativeTests LANGUAGES CXX)
+
+enable_testing()
+add_executable(ActorPoolNativeTests PoolStorageTests.cpp)
+target_compile_features(ActorPoolNativeTests PRIVATE cxx_std_20)
+target_include_directories(ActorPoolNativeTests PRIVATE "../../Source/ActorPool/Public")
+if(MSVC)
+	target_compile_options(ActorPoolNativeTests PRIVATE /W4 /WX)
+else()
+	target_compile_options(ActorPoolNativeTests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME ActorPoolNativeTests COMMAND ActorPoolNativeTests)
