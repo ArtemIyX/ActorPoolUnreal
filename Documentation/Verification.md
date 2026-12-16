@@ -46,6 +46,8 @@ The Unreal harness generates its project in a temporary directory. Unit fixtures
 | T25 | `Lifecycle.LeaseTimers` | Release clears owned timers. An old lease cannot install work or remove timers from the next lease. |
 | T26 | `Scheduling.IndexedExpiry` | Updating and canceling a deadline supersedes earlier entries. Expiry returns the actor for reuse, and the previous generation cannot schedule another deadline. |
 | T27 | `PauseAndDilation` | Real-time expiry proceeds on a paused world tick. Game-time expiry follows the resumed world clock and time dilation. |
+| T28 | `Scheduler.DeferredInbox` | A capacity-one endpoint rejects a second command as full. Canceling a queued command yields a canceled completion without issuing a lease. |
+| T29 | Portable `InboxConcurrentClose`, `Scheduler.DeferredInbox` | Eight producers race endpoint close in the portable test. An endpoint retained after UE world teardown rejects further submissions. See portable ThreadSanitizer evidence below. |
 | T04, T30 | `Scheduling.BatchBudget` | A release batch reports separate invalid, released, and duplicate results. Counts show exactly one release. The non-unity run for the updated reuse and batch fixtures passed 36/36 engine tests (`APWorldUE/037d11e9dfbe43af8207619aa55a3700`). |
 | T31 | `Capacity.DrainAndTrim`, `Capacity.ShrinkLiveQuota` | Idle trim respects the minimum. Quota reduction preserves both active leases, and returning excess capacity converges to the new limit. |
 | T32 | Portable `TestAdmissionAcrossManyPools` | Eight slot stores share a cap of three. All reject while the cap includes a retiring actor. Confirming removal makes exactly one reservation available to another pool. Debug and Release each passed 4/4 CTest suites (`APT32-6e2dba2da39a420f9762f15d0b66eb8e/{Debug,Release}.xml`). |
@@ -64,6 +66,12 @@ The Unreal harness generates its project in a temporary directory. Unit fixtures
 | T48 | `Blueprint.ClassCompatibility` | An incompatible output class fails before lease creation. A matching class acquires, resolves, and releases through the Blueprint library. |
 | T49 | `DestroyRefusal` | Engine destroy refusal leaves the actor non-issuable and charged against both caps. Authoritative removal confirms EndPlay and releases capacity without reviving the lease. The focused run passed at `APD49/fc613a7bdbee40d39b3c938c3e6ecbc5/automation/index.json`. |
 | T50 | `WorldTypePolicy` | Game and PIE worlds initialize separate subsystems. Editor-preview world initialization and Blueprint acquire are excluded. |
+
+### Portable sanitizer runs
+
+Win64 MSVC 19.52 passed all four portable CTest suites with AddressSanitizer in RelWithDebInfo. Configure with `-DCMAKE_CXX_FLAGS="/EHsc /fsanitize=address"` and `-DCMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO="/debug /INCREMENTAL:NO"` and run the tests with the matching x64 MSVC AddressSanitizer runtime in PATH. JUnit evidence is at `APASanaebd8d09/asan.xml`.
+
+Ubuntu 26.04 under WSL2 compiled the same four C++20 fixtures with GCC 15.2 and `-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`. All four passed. A separate `-fsanitize=thread` build of `SchedulingTests.cpp` passed 100 consecutive executions with `TSAN_OPTIONS=halt_on_error=1`, including the eight-producer inbox close race. The compiler and headers were extracted under a temporary sysroot. Logs are at `/var/tmp/ActorPoolGcc.EoApHNOd/native` in Ubuntu. This qualifies the portable code on that Linux toolchain. The UE Linux target remains a separate build gate.
 
 ### Portable reproduction
 
