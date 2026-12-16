@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <new>
 #include <random>
 
@@ -138,6 +139,57 @@ namespace
 		REQUIRE(WorldBudget.GetUsed() == 0);
 		REQUIRE(First.Validate());
 		REQUIRE(Second.Validate());
+	}
+
+	void TestAdmissionAcrossManyPools()
+	{
+		constexpr FSlotIndex WorldLimit = 3;
+		FAdmissionBudget WorldBudget(WorldLimit);
+		std::array<std::unique_ptr<FSlotStorage>, 8> Pools;
+		for (auto& Pool : Pools)
+		{
+			Pool = std::make_unique<FSlotStorage>(2, &WorldBudget);
+			REQUIRE(Pool->Reserve(2));
+		}
+		REQUIRE(WorldBudget.GetUsed() == 0);
+
+		for (FSlotIndex Index = 0; Index < WorldLimit; ++Index)
+		{
+			CreateFree(*Pools[Index]);
+			REQUIRE(WorldBudget.GetUsed() == Index + 1);
+		}
+
+		const auto RequireFullWorld = [&] {
+			for (const auto& Pool : Pools)
+			{
+				FSlotIndex Rejected = 0;
+				REQUIRE(Pool->BeginCreate(Rejected) == EResult::CapacityExhausted);
+				REQUIRE(Rejected == InvalidSlot);
+				REQUIRE(Pool->Validate());
+			}
+			REQUIRE(WorldBudget.GetUsed() == WorldLimit);
+		};
+		RequireFullWorld();
+
+		FSlotStorage& RetiringPool = *Pools.front();
+		const FLease Old = Acquire(RetiringPool);
+		REQUIRE(RetiringPool.Retire(Old.Slot) == EResult::Ok);
+		REQUIRE(!RetiringPool.Resolve(Old));
+		REQUIRE(RetiringPool.GetCounts().Retiring == 1);
+		RequireFullWorld();
+
+		REQUIRE(RetiringPool.ConfirmRemoved(Old.Slot) == EResult::Ok);
+		REQUIRE(RetiringPool.ConfirmRemoved(Old.Slot) == EResult::InvalidState);
+		REQUIRE(WorldBudget.GetUsed() == WorldLimit - 1);
+
+		FSlotStorage& Recipient = *Pools.back();
+		FSlotIndex Replacement = InvalidSlot;
+		REQUIRE(Recipient.BeginCreate(Replacement) == EResult::Ok);
+		REQUIRE(Recipient.GetCounts().Creating == 1);
+		RequireFullWorld();
+		REQUIRE(Recipient.FinishCreate(Replacement, true, true) == EResult::Ok);
+		REQUIRE(Recipient.GetCounts().Free == 1);
+		RequireFullWorld();
 	}
 
 	void TestExhaustionAndReservedAllocations()
@@ -299,6 +351,7 @@ int main(int Argc, char** Argv)
 {
 	TestPagesAndGenerations();
 	TestAdmissionAndRollback();
+	TestAdmissionAcrossManyPools();
 	TestExhaustionAndReservedAllocations();
 	if (Argc == 2)
 	{
