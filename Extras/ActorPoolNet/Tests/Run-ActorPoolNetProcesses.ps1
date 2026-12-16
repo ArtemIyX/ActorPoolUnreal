@@ -9,6 +9,8 @@ param(
 	[switch] $VersionedMotion,
 	[ValidateRange(0, 1000)]
 	[int] $PacketLagMs = 0,
+	[ValidateRange(0, 1000)]
+	[int] $PacketLagVarianceMs = 0,
 	[ValidateRange(0, 25)]
 	[int] $PacketLossPercent = 0,
 	[ValidateRange(1, 600)]
@@ -18,6 +20,10 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+if ($PacketLagVarianceMs -gt 0 -and $PacketLagMs -eq 0) {
+	throw 'PacketLagVarianceMs requires nonzero PacketLagMs.'
+}
 
 $PluginRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 $Verifier = Join-Path $PluginRoot 'Tests/Scripts/Verify-ActorPool.ps1'
@@ -46,6 +52,9 @@ function Start-PoolPeer {
 	}
 	if ($PacketLagMs -gt 0) {
 		$Options += "-PktLag=$PacketLagMs"
+	}
+	if ($PacketLagVarianceMs -gt 0) {
+		$Options += "-PktLagVariance=$PacketLagVarianceMs"
 	}
 	if ($PacketLossPercent -gt 0) {
 		$Options += "-PktLoss=$PacketLossPercent"
@@ -140,6 +149,9 @@ try {
 					(Join-Path $Logs 'late-client.log'), (Join-Path $Logs 'inactive-client.log'))) {
 				if ($PacketLagMs -gt 0 -and -not (Select-String -LiteralPath $LogPath -Pattern "PktLag set to $PacketLagMs" -SimpleMatch -Quiet)) {
 					throw "Packet lag configuration unverified in $LogPath"
+				}
+				if ($PacketLagVarianceMs -gt 0 -and -not (Select-String -LiteralPath $LogPath -Pattern "PktLagVariance set to $PacketLagVarianceMs\s*$" -Quiet)) {
+					throw "Packet lag variance configuration unverified in $LogPath"
 				}
 				if ($PacketLossPercent -gt 0 -and -not (Select-String -LiteralPath $LogPath -Pattern "PktLoss set to $PacketLossPercent" -SimpleMatch -Quiet)) {
 					throw "Packet loss configuration unverified in $LogPath"

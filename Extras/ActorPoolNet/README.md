@@ -23,7 +23,7 @@ From the ActorPool repository root, exercise generic replication over localhost 
 
 ```powershell
 & ./Extras/ActorPoolNet/Tests/Run-ActorPoolNetProcesses.ps1 -EngineRoot 'C:/UE/UE_5.7' `
-    -Relevancy -PacketLagMs 60 -PacketLossPercent 5
+    -VersionedMotion -Relevancy -PacketLagMs 60 -PacketLagVarianceMs 20 -PacketLossPercent 5
 ```
 
 The runner uses the default awake adapter and both listen and dedicated modes. Add `-DormantIdle` to qualify the generic dormant path. That run requires per-connection server dormancy and both existing clients to observe the retained inactive replica before testing wake. It also checks rapid release/reacquire before a client can observe the intermediate inactive state. Add `-VersionedMotion` to verify ordered remote movement snapshots, rejected old-incarnation publication after reuse, and placement for a late observer of the reused actor. Use `-Mode Listen` or `-Mode Dedicated` for one mode. It synthesizes the build project in temporary storage, verifies any requested packet settings in each peer log, and retains logs under the printed output path.
