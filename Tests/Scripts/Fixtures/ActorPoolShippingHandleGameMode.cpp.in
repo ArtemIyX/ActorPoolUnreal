@@ -1,0 +1,132 @@
+#include "ActorPoolShippingHandleGameMode.h"
+
+#include "ActorPoolSubsystem.h"
+#include "Engine/TargetPoint.h"
+#include "Engine/World.h"
+#include "HAL/PlatformMisc.h"
+#include "Misc/Base64.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "TimerManager.h"
+
+#if UE_BUILD_SHIPPING
+namespace
+{
+	struct FBadLease
+	{
+		FActorPoolHandle Handle;
+		EActorPoolReleaseResult Expected;
+		const TCHAR* Failure;
+	};
+
+	const TCHAR* RunHandleChecks(UWorld* World)
+	{
+		UActorPoolSubsystem* Pool = World ? World->GetSubsystem<UActorPoolSubsystem>() : nullptr;
+		if (!Pool)
+		{
+			return TEXT("missing-subsystem");
+		}
+
+		FActorPoolDefinition Definition;
+		Definition.ActorClass = ATargetPoint::StaticClass();
+		Definition.ProfileName = TEXT("ShippingMalformedHandles");
+		Definition.Options.MaxCapacity = 2;
+		const FActorPoolRegistrationResult Registration = Pool->RegisterPool(Definition);
+		if (!Registration.Succeeded() || Pool->PrewarmImmediate(Registration.Id, 2) != 2)
+		{
+			return TEXT("prewarm");
+		}
+
+		using EResult = EActorPoolReleaseResult;
+		constexpr EActorPoolReleaseReason Reason = EActorPoolReleaseReason::Completed;
+		const FActorPoolAcquireResult Previous = Pool->Acquire(Registration.Id, {});
+		if (!Previous.Succeeded() || Pool->Release(Previous.Handle, Reason) != EResult::Released)
+		{
+			return TEXT("first-release");
+		}
+
+		const FActorPoolAcquireResult Live = Pool->Acquire(Registration.Id, {});
+		const FActorPoolAcquireResult Other = Pool->Acquire(Registration.Id, {});
+		if (!Live.Succeeded() || Live.Actor != Previous.Actor || Live.Handle.SlotIndex != Previous.Handle.SlotIndex
+			|| Live.Handle.Generation <= Previous.Handle.Generation || !Other.Succeeded() || Other.Actor == Live.Actor
+			|| Pool->Release(Other.Handle, Reason) != EResult::Released)
+		{
+			return TEXT("reuse");
+		}
+
+		FActorPoolHandle WrongWorld = Live.Handle;
+		WrongWorld.WorldEpoch = Live.Handle.WorldEpoch == 1 ? 2 : 1;
+		FActorPoolHandle UnknownPool = Live.Handle;
+		UnknownPool.PoolId = MAX_uint32;
+		FActorPoolHandle InvalidSlot = Live.Handle;
+		InvalidSlot.SlotIndex = MAX_uint32 - 1;
+		FActorPoolHandle UnsetSlot = Live.Handle;
+		UnsetSlot.SlotIndex = MAX_uint32;
+		FActorPoolHandle ZeroGeneration = Live.Handle;
+		ZeroGeneration.Generation = 0;
+		const FBadLease BadLeases[] = {
+			{ WrongWorld, EResult::WrongWorld, TEXT("wrong-world") },
+			{ UnknownPool, EResult::InvalidHandle, TEXT("unknown-pool") },
+			{ InvalidSlot, EResult::InvalidHandle, TEXT("outside-slot-range") },
+			{ UnsetSlot, EResult::InvalidHandle, TEXT("unset-slot") },
+			{ ZeroGeneration, EResult::InvalidHandle, TEXT("zero-generation") },
+			{ Previous.Handle, EResult::StaleGeneration, TEXT("stale-generation") },
+			{ Other.Handle, EResult::NotActive, TEXT("replayed-inactive-lease") }
+		};
+		for (const FBadLease& Bad : BadLeases)
+		{
+			if (Pool->Resolve(Bad.Handle) || Pool->Release(Bad.Handle, Reason) != Bad.Expected)
+			{
+				return Bad.Failure;
+			}
+			const FActorPoolStats Stats = Pool->GetStats(Registration.Id);
+			if (Pool->Resolve(Live.Handle) != Live.Actor || Stats.Live != 2 || Stats.Active != 1 || Stats.Free != 1)
+			{
+				return TEXT("live-lease-or-capacity-mutated");
+			}
+		}
+
+		if (!Pool->ValidatePool(Registration.Id) || Pool->Release(Live.Handle, Reason) != EResult::Released
+			|| Pool->Resolve(Live.Handle) || Pool->GetStats(Registration.Id).Free != 2 || !Pool->ValidatePool(Registration.Id))
+		{
+			return TEXT("valid-release");
+		}
+		return nullptr;
+	}
+} // namespace
+#endif
+
+void AActorPoolShippingHandleGameMode::StartPlay()
+{
+	Super::StartPlay();
+	if (FParse::Param(FCommandLine::Get(), TEXT("APRunShippingHandles")))
+	{
+		GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::VerifyShippingHandles);
+	}
+}
+
+void AActorPoolShippingHandleGameMode::VerifyShippingHandles()
+{
+	FString EncodedPath;
+	FString ResultPath;
+	FString Nonce;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("APShippingHandlesResult="), EncodedPath)
+		|| !FBase64::Decode(EncodedPath, ResultPath) || ResultPath.IsEmpty()
+		|| !FParse::Value(FCommandLine::Get(), TEXT("APShippingHandlesNonce="), Nonce) || Nonce.IsEmpty())
+	{
+		FPlatformMisc::RequestExitWithStatus(false, 1, TEXT("ActorPoolShippingHandles missing report parameters"));
+		return;
+	}
+
+#if UE_BUILD_SHIPPING
+	const TCHAR* Failure = RunHandleChecks(GetWorld());
+#else
+	const TCHAR* Failure = TEXT("wrong-build-configuration");
+#endif
+	const FString Marker = Failure
+		? FString::Printf(TEXT("ActorPoolShippingHandlesV1 FAIL %s %s\n"), *Nonce, Failure)
+		: FString::Printf(TEXT("ActorPoolShippingHandlesV1 PASS %s Shipping wrong-world unknown-pool outside-slot-range unset-slot zero-generation stale-generation replayed-inactive-lease live-lease-preserved\n"), *Nonce);
+	const bool bWroteReport = FFileHelper::SaveStringToFile(Marker, *ResultPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	FPlatformMisc::RequestExitWithStatus(false, !Failure && bWroteReport ? 0 : 1, TEXT("ActorPoolShippingHandles finished"));
+}

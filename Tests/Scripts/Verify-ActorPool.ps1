@@ -19,6 +19,7 @@ param(
 	[switch] $Package,
 	[switch] $VerifyExamples,
 	[switch] $VerifyWorldTransitions,
+	[switch] $VerifyShippingHandles,
 	[switch] $NoUnity,
 	[switch] $SkipAutomation,
 	[switch] $KeepFixture
@@ -26,7 +27,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (($VerifyExamples -or $VerifyWorldTransitions) -and (-not $Package -or $Project)) {
+if (($VerifyExamples -or $VerifyWorldTransitions -or $VerifyShippingHandles) -and (-not $Package -or $Project)) {
 	throw 'Packaged runtime probes require the isolated temporary host.'
 }
 
@@ -209,7 +210,19 @@ public class ActorPoolHostEditorTarget : TargetRules
 				Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Fixtures/$SourceFile.in") -Destination (Join-Path $FixtureModule $SourceFile)
 			}
 		}
-		if ($VerifyExamples -or $VerifyWorldTransitions) {
+		if ($VerifyShippingHandles) {
+			foreach ($SourceFile in @('ActorPoolShippingHandleGameMode.h', 'ActorPoolShippingHandleGameMode.cpp')) {
+				Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Fixtures/$SourceFile.in") -Destination (Join-Path $FixtureModule $SourceFile)
+			}
+			$FixtureConfig = Join-Path $Fixture 'Config'
+			$null = New-Item -ItemType Directory -Path $FixtureConfig
+			@'
+[/Script/EngineSettings.GameMapsSettings]
+GameDefaultMap=/Engine/Maps/Entry
+GlobalDefaultGameMode=/Script/ActorPoolHost.ActorPoolShippingHandleGameMode
+'@ | Set-Content -LiteralPath (Join-Path $FixtureConfig 'DefaultEngine.ini') -Encoding ASCII
+		}
+		if ($VerifyExamples -or $VerifyWorldTransitions -or $VerifyShippingHandles) {
 			$BuildRulesPath = Join-Path $FixtureModule 'ActorPoolHost.Build.cs'
 			$BuildRules = Get-Content -LiteralPath $BuildRulesPath -Raw
 			$BuildRules = $BuildRules.Replace('PrivateDependencyModuleNames.Add("Core");',
@@ -376,6 +389,27 @@ public class ActorPoolHostEditorTarget : TargetRules
 						throw "Packaged game failed to load and exercise sample assets. Log: $ExampleLog"
 					}
 				}
+			}
+			if ($Configuration -eq 'Shipping' -and $VerifyShippingHandles) {
+				$ShippingGames = @(Get-ChildItem -LiteralPath $Stage -Recurse -Filter 'ActorPoolHost-Win64-Shipping.exe' |
+					Where-Object { $_.DirectoryName -like '*\Binaries\Win64' })
+				if ($ShippingGames.Count -ne 1) {
+					throw 'Expected one packaged Shipping game binary.'
+				}
+
+				$ShippingResult = Join-Path $Run 'packaged-shipping-handles.txt'
+				$ShippingLog = Join-Path $Run 'packaged-shipping-handles.log'
+				$EncodedResultPath = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($ShippingResult))
+				$Nonce = [guid]::NewGuid().ToString('N')
+				$ExpectedMarker = "ActorPoolShippingHandlesV1 PASS $Nonce Shipping wrong-world unknown-pool outside-slot-range unset-slot zero-generation stale-generation replayed-inactive-lease live-lease-preserved"
+				Invoke-HeadlessUnreal $ShippingGames[0].FullName @('-Unattended', '-NullRHI', '-NoSound', '-NoSplash',
+					'-APRunShippingHandles', "-APShippingHandlesResult=$EncodedResultPath", "-APShippingHandlesNonce=$Nonce",
+					"-AbsLog=$ShippingLog") $ShippingLog
+				if (-not (Test-Path -LiteralPath $ShippingResult -PathType Leaf) -or
+					(Get-Content -LiteralPath $ShippingResult -Raw).Trim() -cne $ExpectedMarker) {
+					throw "Packaged Shipping game did not confirm malformed lease rejection. Result: $ShippingResult"
+				}
+				Write-Host "Packaged Shipping malformed lease probe passed. Result: $ShippingResult"
 			}
 		}
 	}

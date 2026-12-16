@@ -1,0 +1,16 @@
+#pragma once
+
+#include "GameFramework/GameModeBase.h"
+#include "ActorPoolShippingHandleGameMode.generated.h"
+
+UCLASS()
+class AActorPoolShippingHandleGameMode final : public AGameModeBase
+{
+	GENERATED_BODY()
+
+public:
+	virtual void StartPlay() override;
+
+private:
+	void VerifyShippingHandles();
+};
