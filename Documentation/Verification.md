@@ -120,6 +120,17 @@ These measurements include the raw collision-mode correction. Warm TriggerBox p9
 - Development [raw samples](../Extras/ActorPoolBenchmarks/Results/Win64-Development/samples.csv) and [run metadata](../Extras/ActorPoolBenchmarks/Results/Win64-Development/metadata.json).
 - Shipping [raw samples](../Extras/ActorPoolBenchmarks/Results/Win64-Shipping/samples.csv) and [run metadata](../Extras/ActorPoolBenchmarks/Results/Win64-Shipping/metadata.json).
 
+### Sustained occupancy
+
+The cooked Win64 Development occupancy probe ran 32 standalone NullRHI cases across two actor families, four occupancies of a 512-slot pool, native and warm modes, and two seeds. The cases exchanged eight actors per frame over 7,680 measured frames. All 128 scheduled full garbage collections completed. Warm cases checked active and free counts, released their leases, and trimmed to zero live actors.
+
+| Actor | Native frame interval p99 | Warm pooled frame interval p99 |
+| --- | ---: | ---: |
+| `ATargetPoint` | 2.466–3.692 ms | 1.521–1.707 ms |
+| `ATriggerBox` | 3.053–4.391 ms | 1.836–2.754 ms |
+
+Warm trim retained 143,776 estimated bytes of pool metadata. Process private commit stayed above baseline after trim in the measured runs. The benchmark reports process footprint separately from pool metadata. Build and raw captures are at `ActorPoolVerification/0cb04fd24ef04398971115b450261434-direct`. [Frame percentiles](../Extras/ActorPoolBenchmarks/Results/Win64-Development-Occupancy/summary.csv) and [footprint checkpoints](../Extras/ActorPoolBenchmarks/Results/Win64-Development-Occupancy/footprints.csv).
+
 ### CPU capture timing
 
 Four runs used the same cooked Win64 Development baseline in off/on/on/off order. Each process used NullRHI, the same seed and workload, and emitted 768 samples with zero completed GC events during sample intervals. The on runs recorded a CPU trace to file. Values are p95 game-thread microseconds per actor.

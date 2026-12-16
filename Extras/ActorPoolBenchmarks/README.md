@@ -59,6 +59,51 @@ The earlier UE 5.7.4 package used the same workload matrix before the raw collis
 | Shipping | `ATargetPoint` | 7.092 | 0.745 | 5.892 |
 | Shipping | `ATriggerBox` | 14.189 | 3.359 | 12.459 |
 
+## Sustained occupancy and process memory
+
+Use the packaged Development executable and the same NullRHI, sound, and trace options as the lifecycle benchmark. Run each case in a fresh process. This loop alternates which mode runs first between seeds.
+
+```powershell
+$OutputRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'ActorPoolBench-Occupancy'
+foreach ($Seed in @(5489, 10937)) {
+    $Modes = if ($Seed -eq 5489) { @('native', 'warm') } else { @('warm', 'native') }
+    foreach ($Actor in @('target', 'trigger')) {
+        foreach ($Percent in @(10, 50, 90, 100)) {
+            foreach ($Mode in $Modes) {
+                $Out = Join-Path $OutputRoot "$Actor-$Percent-$Seed-$Mode"
+                $Options = @('-Unattended', '-NullRHI', '-NoSound', '-NoSplash',
+                    '-notraceserver', '-ActorPoolOccupancyBenchmark',
+                    "-ActorPoolOccupancyActor=$Actor", "-ActorPoolOccupancyMode=$Mode",
+                    "-ActorPoolOccupancyPercent=$Percent", "-ActorPoolOccupancySeed=$Seed",
+                    ('-ActorPoolOccupancyOut="{0}"' -f $Out))
+                $Run = Start-Process -FilePath $DevelopmentExecutable -ArgumentList $Options `
+                    -WindowStyle Hidden -Wait -PassThru
+                if ($Run.ExitCode -ne 0) { throw "Occupancy run failed ($($Run.ExitCode))" }
+                $Metadata = Get-Content -Raw (Join-Path $Out 'metadata.json') | ConvertFrom-Json
+                if (!$Metadata.success) { throw "Occupancy report failed" }
+            }
+        }
+    }
+}
+```
+
+Set `$DevelopmentExecutable` to the actual packaged binary under `ActorPoolHost/Binaries/Win64`. The two modes hold the same population, rounded down to 51, 256, 460, or 512 active actors. The warm mode prewarms 512 actors. Each frame exchanges eight selected actors using the same deterministic slot rotation and transforms. Both modes release or destroy the batch before reacquiring or spawning replacements, including at full occupancy. Each process produces 240 measured frames and 1,920 exchanges.
+
+- `frames.csv` records exchange wall time and the following world-tick interval, which includes GC and the rest of the frame. Every 60th measured frame requests a full GC in both modes. Keep these frames in the frame percentile distribution and use the explicit marker to inspect their cost. `metadata.json` records completed frames and exchanges along with the actor class, mode, configuration, seed, and machine.
+- `memory.csv` snapshots post-GC process working set and private commit at baseline, steady, and released checkpoints. The warm mode also records a post-trim checkpoint with zero live actors. The report includes actual active and free actors and the pool's metadata estimate. The process counters include engine caches and allocator retention. Treat deltas as whole-process observations.
+- NullRHI isolates the headless game workload. These samples cover the selected lightweight actors under sustained occupancy with scheduled GC. Rendered frame pacing, replication, and physics-heavy gameplay require separate measurements.
+
+### Win64 occupancy reference
+
+UE 5.7.4 changelist 51494982, Win64 Development, Ryzen 9 9950X3D, Windows 10.0.26300, NullRHI, Entry map, trace capture and sound off. The two-seed matrix completed 32 processes, 7,680 frames, 61,440 exchanges, and 128 scheduled full GCs. No other collections were observed during sampled frames. Reported percentiles use nearest rank across 480 frames per actor, occupancy, and mode.
+
+| Actor | Native frame p99 across occupancies | Warm frame p99 across occupancies |
+| --- | ---: | ---: |
+| `ATargetPoint` | 2.466–3.692 ms | 1.521–1.707 ms |
+| `ATriggerBox` | 3.053–4.391 ms | 1.836–2.754 ms |
+
+Warm cases held 512 live actors through the measured steady and released checkpoints. After trim, their live actor counts reached zero and the pool's metadata estimate remained 143,776 bytes. Process private commit remained above baseline on this run. [Frame percentiles](Results/Win64-Development-Occupancy/summary.csv), [per-seed footprint checkpoints](Results/Win64-Development-Occupancy/footprints.csv).
+
 ## Diagnostics allocation probe
 
 Use an engine with Memory Trace and CPU Profiler Trace enabled. On Win64, the Development Editor target provides both. Build and retain a temporary fixture with `-Companion ActorPoolBenchmarks -SkipAutomation -KeepFixture`. Launch both passes in game mode through the same fixture.

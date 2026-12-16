@@ -1,4 +1,5 @@
 #include "ActorPoolBenchmarksDiagnostics.h"
+#include "ActorPoolBenchmarksOccupancy.h"
 #include "ActorPoolSubsystem.h"
 #include "Dom/JsonObject.h"
 #include "Engine/TargetPoint.h"
@@ -74,7 +75,7 @@ class FActorPoolBenchmarksModule final : public IModuleInterface
 public:
 	void StartupModule() override
 	{
-		if (Diagnostics.StartIfRequested())
+		if (Diagnostics.StartIfRequested() || Occupancy.StartIfRequested())
 		{
 			return;
 		}
@@ -104,6 +105,7 @@ public:
 	void ShutdownModule() override
 	{
 		Diagnostics.Stop();
+		Occupancy.Stop();
 		FWorldDelegates::OnWorldTickStart.Remove(TickHandle);
 		FCoreUObjectDelegates::GetPostGarbageCollect().Remove(GcHandle);
 	}
@@ -366,6 +368,7 @@ private:
 	void Finish(const FString& Error) { Finish(*Error); }
 
 	FActorPoolBenchmarksDiagnostics Diagnostics;
+	ActorPool::Benchmarks::FOccupancyRun Occupancy;
 	FDelegateHandle TickHandle;
 	FDelegateHandle GcHandle;
 	TWeakObjectPtr<UWorld> BenchmarkWorld;
