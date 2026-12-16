@@ -16,7 +16,7 @@ Record the reported output directory. In either package, run the real game binar
 ```powershell
 $ActorPoolBenchmarkOut = Join-Path ([System.IO.Path]::GetTempPath()) 'ActorPoolBench-Development'
 & '<package>/Windows/ActorPoolHost/Binaries/Win64/ActorPoolHost.exe' `
-    -Unattended -NullRHI -NoSound -NoSplash -ActorPoolBenchmark `
+    -Unattended -NullRHI -NoSound -NoSplash -notraceserver -ActorPoolBenchmark `
     -ActorPoolBenchmarkActors=64 -ActorPoolBenchmarkGroups=16 `
     -ActorPoolBenchmarkRepetitions=8 -ActorPoolBenchmarkSeed=5489 `
     "-ActorPoolBenchmarkOut=$ActorPoolBenchmarkOut"
@@ -34,7 +34,23 @@ Keep distinct output directories for configurations and repeat runs. Defaults ar
 
 ## Retained Win64 reference runs
 
-UE 5.7.4 Development and Shipping packages on a Ryzen 9 9950X3D, Windows 10.0.26300, NullRHI and sound disabled. Each default 64-actor, 16-group, eight-repetition matrix produced 768 rows. No GC completed during the sampled frame intervals. Values below are p95 game-thread elapsed microseconds per actor, derived from 128 group samples in each cell.
+UE 5.7.4 Development and Shipping packages on a Ryzen 9 9950X3D, Windows 10.0.26300, NullRHI and sound disabled. Each default 64-actor, 16-group, eight-repetition matrix produced 768 rows, with zero completed GC events during sampled frame intervals. Runs used `-notraceserver` with no trace capture or pool console diagnostic commands. The Development log recorded no trace startup. Pool counters remained enabled. These runs record elapsed timing and process-wide resident memory.
+
+The staged `ActivationPlan.cpp` used for both packages has SHA-256 `eff8a8dade803ea22dff986759feafaa1b098988a2b70038ce580a9f0b649e3a`. It includes the raw collision-mode gating fix. Values are p95 game-thread elapsed microseconds per actor from 128 group samples per cell.
+
+| Configuration | Actor | Native spawn/destroy | Warm acquire/release | Cold prewarm |
+| --- | --- | ---: | ---: | ---: |
+| Development | `ATargetPoint` | 10.041 | 1.033 | 8.675 |
+| Development | `ATriggerBox` | 17.773 | 10.581 | 15.136 |
+| Shipping | `ATargetPoint` | 10.239 | 0.766 | 6.164 |
+| Shipping | `ATriggerBox` | 15.320 | 6.364 | 12.297 |
+
+- Development [raw samples](Results/Win64-Development/samples.csv) and [run metadata](Results/Win64-Development/metadata.json).
+- Shipping [raw samples](Results/Win64-Shipping/samples.csv) and [run metadata](Results/Win64-Shipping/metadata.json).
+
+### Earlier snapshot
+
+The earlier UE 5.7.4 package used the same workload matrix before the raw collision-mode fix. Its command omitted `-notraceserver`. It produced these p95 values, in the same units. The native control also varied between runs, so these two snapshots describe observed costs on this host.
 
 | Configuration | Actor | Native spawn/destroy | Warm acquire/release | Cold prewarm |
 | --- | --- | ---: | ---: | ---: |
@@ -42,6 +58,3 @@ UE 5.7.4 Development and Shipping packages on a Ryzen 9 9950X3D, Windows 10.0.26
 | Development | `ATriggerBox` | 20.155 | 5.317 | 17.219 |
 | Shipping | `ATargetPoint` | 7.092 | 0.745 | 5.892 |
 | Shipping | `ATriggerBox` | 14.189 | 3.359 | 12.459 |
-
-- Development [raw samples](Results/Win64-Development/samples.csv) and [run metadata](Results/Win64-Development/metadata.json).
-- Shipping [raw samples](Results/Win64-Shipping/samples.csv) and [run metadata](Results/Win64-Shipping/metadata.json).

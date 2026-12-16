@@ -11,6 +11,6 @@
 	"groups_per_mode": 16,
 	"repetitions": 8,
 	"samples": 768,
-	"initial_physical_bytes": 255991808,
-	"final_physical_bytes": 354594816
+	"initial_physical_bytes": 260698112,
+	"final_physical_bytes": 355135488
 }

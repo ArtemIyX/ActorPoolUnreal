@@ -28,6 +28,7 @@ The Unreal harness generates its project in a temporary directory. Unit fixtures
 | T15 | `SelfReleaseAndProviderDrain` | A self-release requested during prepare skips initialization and enable, runs reset once, and yields no active lease. |
 | T16 | `CrossPoolReentrancy` | Recursive acquire of a different pool is rejected from the prepare callback. A deferred cold acquire then grows the target from 256 leased slots to a second page while preserving the outer and all earlier target leases. The non-unity test passed at `APR16/8d37b9585d2744fd8f98ccb386290de6/automation/index.json`. |
 | T17 | `Birth.FinishSpawningFailure` | Self-destruction from BeginPlay fails deferred creation, clears the reservation, and lets another pool use the sole world slot. |
+| T20 | `DynamicComponentPlan` | Adding and replacing runtime components invalidates the plan. Recompilation preserves existing baselines, gates inactive collision, and restores the current components on reuse. A UE owner-level collision override previously masked the raw body-mode write. The corrected Win64 non-unity core run passed 37 tests with zero warnings at `ActorPoolDynamicRun/17c9986811e34ef899ecf06729359b7c/automation/index.json`. |
 | T22 | `OverlapCallbacks` | Actual overlap callbacks observe the committed lease on enable and an invalidated lease on disable. Warm reuse at the same transform emits a new begin callback with a new generation. The Win64 non-unity run passed at `APOverlap/83972c97f43e4210b3d8a46fa67e6f6b/automation/index.json`. |
 | T23 | `LeaseVelocityAndFence`, `UnmanagedSimulationRejected` | A real Chaos body stops simulating and colliding before a managed readiness fence and reuses the same actor with cleared linear and angular velocity. SafeBasic rejects the unmanaged simulating actor. Both focused tests passed. |
 | T24 | `MovementReuse` | Native projectile movement ticks on the first lease, clears its updated component on engine stop, and rebinds the component and new velocity on reuse. A second native component tick advances it in the new direction, and release clears moving velocity. The focused result passed at `APMov/86a9748759da477092972fb8a73227bd/automation-retry/index.json`. |
@@ -75,17 +76,19 @@ The Win64 packaged benchmark companion ran the complete 768-sample matrix in eac
 
 | Configuration | Actor | Native spawn/destroy | Warm acquire/release | Cold prewarm |
 | --- | --- | ---: | ---: | ---: |
-| Development | `ATargetPoint` | 10.127 | 0.897 | 8.448 |
-| Development | `ATriggerBox` | 20.155 | 5.317 | 17.219 |
-| Shipping | `ATargetPoint` | 7.092 | 0.745 | 5.892 |
-| Shipping | `ATriggerBox` | 14.189 | 3.359 | 12.459 |
+| Development | `ATargetPoint` | 10.041 | 1.033 | 8.675 |
+| Development | `ATriggerBox` | 17.773 | 10.581 | 15.136 |
+| Shipping | `ATargetPoint` | 10.239 | 0.766 | 6.164 |
+| Shipping | `ATriggerBox` | 15.320 | 6.364 | 12.297 |
+
+These measurements include the raw collision-mode correction. Warm TriggerBox p95 increased from 5.317 to 10.581 µs in Development and from 3.359 to 6.364 µs in Shipping across these snapshots. The native controls also varied. The corrected runs used no trace capture. Engine-level allocation parity still needs separate instrumentation.
 
 - Development [raw samples](../Extras/ActorPoolBenchmarks/Results/Win64-Development/samples.csv) and [run metadata](../Extras/ActorPoolBenchmarks/Results/Win64-Development/metadata.json).
 - Shipping [raw samples](../Extras/ActorPoolBenchmarks/Results/Win64-Shipping/samples.csv) and [run metadata](../Extras/ActorPoolBenchmarks/Results/Win64-Shipping/metadata.json).
 
 ## Qualification still required
 
-- **Core T01–T50.** Finish mapping the remaining cases to explicit assertions. Priorities include the actual PIE module reload policy (T37), final dynamic component revalidation evidence (T20), and diagnostics-off allocation parity (T40). The 30-minute T41 run covers transient world replacement and explicit GC.
+- **Core T01–T50.** Finish mapping the remaining cases to explicit assertions. Priorities include the actual PIE module reload policy (T37) and diagnostics-off allocation parity (T40). The 30-minute T41 run covers transient world replacement and explicit GC.
 - **Network N01–N15.** Separate-process awake generic tests cover rapid reuse, stale RPCs, relevancy re-entry, active late join, and the recorded loss/latency (N01/N02/N06/N08). Three-remote listen and dedicated runs also verified owner and instigator transfer, prior-owner action rejection, and the inactive current incarnation delivered to a late joiner (N03/N07) in `APNet/3890f760e5/{Listen,Dedicated}/server.log`. Dormancy and dormant reuse (N04/N05/N14), versioned movement and subobjects (N09/N10), additional shrink scenarios, and Replication Graph and Iris qualification (N12) need separate evidence. An extended run verified server-only absence on both remotes (N11), valid server lease after owner disconnect, and replica removal on drain (N13). Both modes passed at 60 ms lag and 5% loss in `APNet/ad4ce07908/{Listen,Dedicated}/server.log`. N15 applies if the prediction extension ships.
 - **Platforms and content.** UBT reported the required Linux SDK `v26_clang-20.1.8-rockylinux8` invalid. The installed engine also lacks Linux Development and Shipping target receipts and link objects. Verify representative 1.x project assets, rendered Niagara simulation, project AI, and interactive inspector behavior.
 - **Performance.** Measure end-to-end frame percentiles, allocations and retained memory under representative rendered and networked workloads before promoting the preview to a release claim.
