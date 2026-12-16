@@ -18,6 +18,7 @@ param(
 	[string] $OutputRoot = (Join-Path ([System.IO.Path]::GetTempPath()) 'ActorPoolVerification'),
 	[switch] $Package,
 	[switch] $VerifyExamples,
+	[switch] $VerifyWorldTransitions,
 	[switch] $NoUnity,
 	[switch] $SkipAutomation,
 	[switch] $KeepFixture
@@ -25,8 +26,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($VerifyExamples -and (-not $Package -or $Project)) {
-	throw 'Verifying examples requires packaging the isolated temporary host.'
+if (($VerifyExamples -or $VerifyWorldTransitions) -and (-not $Package -or $Project)) {
+	throw 'Packaged runtime probes require the isolated temporary host.'
 }
 
 $PluginRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -194,14 +195,21 @@ public class ActorPoolHostEditorTarget : TargetRules
 				Copy-Item -LiteralPath $Source -Destination $InstalledPlugin -Recurse
 			}
 		}
+		$FixtureModule = Join-Path $Fixture 'Source/ActorPoolHost'
 		if ($VerifyExamples) {
 			foreach ($Asset in @('BP_PooledTrigger', 'DA_PooledTrigger_Local', 'DA_PooledTrigger_ServerOnly')) {
 				if (-not (Test-Path -LiteralPath (Join-Path $InstalledPlugin "Content/Examples/$Asset.uasset") -PathType Leaf)) {
 					throw "Missing ActorPool sample package $Asset.uasset"
 				}
 			}
-			$FixtureModule = Join-Path $Fixture 'Source/ActorPoolHost'
 			Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Fixtures/ActorPoolExampleProbe.cpp.in') -Destination (Join-Path $FixtureModule 'ActorPoolExampleProbe.cpp')
+		}
+		if ($VerifyWorldTransitions) {
+			foreach ($SourceFile in @('ActorPoolTransitionGameMode.h', 'ActorPoolTransitionGameMode.cpp')) {
+				Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Fixtures/$SourceFile.in") -Destination (Join-Path $FixtureModule $SourceFile)
+			}
+		}
+		if ($VerifyExamples -or $VerifyWorldTransitions) {
 			$BuildRulesPath = Join-Path $FixtureModule 'ActorPoolHost.Build.cs'
 			$BuildRules = Get-Content -LiteralPath $BuildRulesPath -Raw
 			$BuildRules = $BuildRules.Replace('PrivateDependencyModuleNames.Add("Core");',
@@ -210,8 +218,11 @@ public class ActorPoolHostEditorTarget : TargetRules
 		}
 		$Project = Join-Path $Fixture 'ActorPoolHost.uproject'
 		$EditorTarget = 'ActorPoolHostEditor'
-		if ($Companion.Count -gt 0) {
+		if ($Companion.Count -gt 0 -or $VerifyWorldTransitions) {
 			$Descriptor = Get-Content -LiteralPath $Project -Raw | ConvertFrom-Json
+			if ($VerifyWorldTransitions) {
+				$Descriptor.Plugins += [ordered]@{ Name = 'PythonScriptPlugin'; Enabled = $true }
+			}
 			foreach ($Name in ($Companion | Select-Object -Unique)) {
 				$CompanionRoot = Join-Path $PluginSource "Extras/$Name"
 				$CompanionDescriptor = Join-Path $CompanionRoot "$Name.uplugin"
@@ -247,15 +258,28 @@ public class ActorPoolHostEditorTarget : TargetRules
 	$BuildLog = Join-Path $Run 'build.log'
 	Invoke-Unreal $Build (@($EditorTarget, 'Win64', 'Development', "-Project=$Project", "-Log=$BuildLog") + $BuildOptions)
 
+	if ($VerifyWorldTransitions -or -not $SkipAutomation) {
+		$TargetInfo = Join-Path (Split-Path -Parent $Project) 'Intermediate/TargetInfo.json'
+		$TargetInfoLog = Join-Path $Run 'query-targets.log'
+		Invoke-Unreal $Build @('-Mode=QueryTargets', "-Project=$Project", "-Output=$TargetInfo",
+			'-IncludeAllTargets', '-DontIncludeParentAssembly', '-WaitMutex', "-Log=$TargetInfoLog")
+	}
+	if ($VerifyWorldTransitions) {
+		$MapGenerator = Join-Path $PSScriptRoot 'Fixtures/Create-ActorPoolTransitionMaps.py'
+		$MapGenerationLog = Join-Path $Run 'transition-map-generation.log'
+		Invoke-HeadlessUnreal $Editor @($Project, '-Unattended', '-NoP4', '-NullRHI', '-NoSound', '-NoSplash',
+			'-run=pythonscript', "-script=$MapGenerator", "-AbsLog=$MapGenerationLog") $MapGenerationLog
+		foreach ($Map in @('APTravelOrigin', 'APTravelDestination', 'APTravelSublevel')) {
+			if (-not (Test-Path -LiteralPath (Join-Path $Fixture "Content/$Map.umap") -PathType Leaf)) {
+				throw "Missing generated fixture map $Map.umap. Log: $MapGenerationLog"
+			}
+		}
+	}
 	if ($SkipAutomation -and -not $Package) {
 		return
 	}
 
 	if (-not $SkipAutomation) {
-			$TargetInfo = Join-Path (Split-Path -Parent $Project) 'Intermediate/TargetInfo.json'
-		$TargetInfoLog = Join-Path $Run 'query-targets.log'
-		Invoke-Unreal $Build @('-Mode=QueryTargets', "-Project=$Project", "-Output=$TargetInfo",
-			'-IncludeAllTargets', '-DontIncludeParentAssembly', '-WaitMutex', "-Log=$TargetInfoLog")
 		$ReportDirectory = Join-Path $Run 'automation'
 		$EditorLog = Join-Path $Run 'editor.log'
 		$EditorArguments = @($Project, '-Unattended', '-NoP4', '-NullRHI', '-NoSound', '-NoSplash',
@@ -295,6 +319,9 @@ public class ActorPoolHostEditorTarget : TargetRules
 				}
 				$CookArguments += "-AdditionalCookerOptions=-CookDir=$CookDirectory -Unattended"
 			}
+			if ($VerifyWorldTransitions) {
+				$CookArguments += '-MapsToCook=/Game/APTravelOrigin+/Game/APTravelDestination+/Game/APTravelSublevel'
+			}
 			Invoke-Unreal $AutomationTool $CookArguments
 			$Receipts = @(Get-ChildItem -LiteralPath (Join-Path $Fixture 'Binaries/Win64') -Filter '*.target' |
 				Where-Object { (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).Configuration -eq $Configuration -and $_.BaseName -notlike '*Editor*' })
@@ -323,6 +350,17 @@ public class ActorPoolHostEditorTarget : TargetRules
 				if (-not (Select-String -LiteralPath $SmokeLog -Quiet -SimpleMatch "TestExit: $InitMessage") -or
 					-not (Select-String -LiteralPath $SmokeLog -Quiet -SimpleMatch 'Mounting Project plugin ActorPool')) {
 					throw "Packaged game did not confirm startup with ActorPool. Log: $SmokeLog"
+				}
+				if ($VerifyWorldTransitions) {
+					$TransitionLog = Join-Path $Run 'packaged-world-transitions.log'
+					Invoke-HeadlessUnreal $Executables[0].FullName @('/Game/APTravelOrigin?game=/Script/ActorPoolHost.ActorPoolTransitionGameMode',
+						'-Unattended', '-NullRHI', '-NoSound', '-NoSplash',
+						'-APTravelOrigin=/Game/APTravelOrigin', '-APTravelDestination=/Game/APTravelDestination',
+						'-APTravelSublevel=/Game/APTravelSublevel', '-TestExit=ActorPool world transition verification finished',
+						"-AbsLog=$TransitionLog") $TransitionLog
+					if (-not (Select-String -LiteralPath $TransitionLog -Quiet -SimpleMatch 'ActorPool cooked streamed unload and seamless travel verified')) {
+						throw "Cooked world-transition probe failed. Log: $TransitionLog"
+					}
 				}
 				if ($VerifyExamples) {
 					$ExampleLog = Join-Path $Run 'packaged-examples.log'

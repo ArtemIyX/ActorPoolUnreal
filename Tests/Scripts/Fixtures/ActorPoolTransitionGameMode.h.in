@@ -1,0 +1,52 @@
+#pragma once
+
+#include "ActorPoolHandle.h"
+#include "GameFramework/GameModeBase.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "ActorPoolTransitionGameMode.generated.h"
+
+class UActorPoolSubsystem;
+class ULevelStreamingDynamic;
+
+enum class EActorPoolTransitionStage : uint8
+{
+	Start,
+	LoadSublevel,
+	UnloadSublevel,
+	SeamlessTravel,
+	Finished,
+};
+
+UCLASS()
+class UActorPoolTravelState final : public UGameInstanceSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	EActorPoolTransitionStage Stage = EActorPoolTransitionStage::Start;
+	FActorPoolHandle OriginLease;
+	FString Destination;
+	double Deadline = 0.0;
+	bool bPostSeamlessTravel = false;
+};
+
+UCLASS()
+class AActorPoolTransitionGameMode final : public AGameModeBase
+{
+	GENERATED_BODY()
+
+public:
+	AActorPoolTransitionGameMode();
+	void Tick(float DeltaSeconds) override;
+	void PostSeamlessTravel() override;
+
+private:
+	void StartOrigin(UActorPoolTravelState& State, UActorPoolSubsystem& Pool);
+	void BeginSublevelUnload(UActorPoolTravelState& State, UActorPoolSubsystem& Pool);
+	void TravelAfterUnload(UActorPoolTravelState& State, UActorPoolSubsystem& Pool);
+	void CheckDestination(UActorPoolTravelState& State, UActorPoolSubsystem& Pool);
+	void Complete(UActorPoolTravelState& State, bool bSuccess, const TCHAR* Message);
+
+	TWeakObjectPtr<ULevelStreamingDynamic> Stream;
+	FActorPoolHandle StreamLease;
+};

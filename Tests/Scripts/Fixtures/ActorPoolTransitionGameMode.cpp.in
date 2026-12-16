@@ -1,0 +1,194 @@
+#include "ActorPoolTransitionGameMode.h"
+
+#include "ActorPoolSubsystem.h"
+#include "Engine/GameInstance.h"
+#include "Engine/LevelStreamingDynamic.h"
+#include "Engine/TargetPoint.h"
+#include "Engine/World.h"
+#include "HAL/PlatformTime.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "UObject/Package.h"
+
+namespace
+{
+	FActorPoolAcquireResult AcquireOne(UActorPoolSubsystem& Pool, FName Profile, ULevel* Level = nullptr)
+	{
+		FActorPoolDefinition Definition;
+		Definition.ActorClass = ATargetPoint::StaticClass();
+		Definition.ProfileName = Profile;
+		Definition.Level = Level;
+		Definition.Options.MaxCapacity = 1;
+		const FActorPoolRegistrationResult Registration = Pool.RegisterPool(Definition);
+		if (!Registration.Succeeded() || Pool.PrewarmImmediate(Registration.Id, 1) != 1)
+		{
+			return {};
+		}
+		return Pool.Acquire(Registration.Id, {});
+	}
+} // namespace
+
+AActorPoolTransitionGameMode::AActorPoolTransitionGameMode()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	bUseSeamlessTravel = true;
+}
+
+void AActorPoolTransitionGameMode::PostSeamlessTravel()
+{
+	Super::PostSeamlessTravel();
+	GetGameInstance()->GetSubsystem<UActorPoolTravelState>()->bPostSeamlessTravel = true;
+}
+
+void AActorPoolTransitionGameMode::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	UWorld& World = *GetWorld();
+	if (!World.HasBegunPlay())
+	{
+		return;
+	}
+	UActorPoolTravelState& State = *GetGameInstance()->GetSubsystem<UActorPoolTravelState>();
+	if (State.Stage == EActorPoolTransitionStage::Finished)
+	{
+		return;
+	}
+	if (State.Deadline > 0.0 && FPlatformTime::Seconds() > State.Deadline)
+	{
+		Complete(State, false, TEXT("streaming or travel did not finish before deadline"));
+		return;
+	}
+	UActorPoolSubsystem* Pool = World.GetSubsystem<UActorPoolSubsystem>();
+	if (!Pool)
+	{
+		Complete(State, false, TEXT("world has no ActorPool subsystem"));
+		return;
+	}
+	switch (State.Stage)
+	{
+		case EActorPoolTransitionStage::Start:
+			StartOrigin(State, *Pool);
+			break;
+		case EActorPoolTransitionStage::LoadSublevel:
+			BeginSublevelUnload(State, *Pool);
+			break;
+		case EActorPoolTransitionStage::UnloadSublevel:
+			TravelAfterUnload(State, *Pool);
+			break;
+		case EActorPoolTransitionStage::SeamlessTravel:
+			CheckDestination(State, *Pool);
+			break;
+		case EActorPoolTransitionStage::Finished:
+			break;
+	}
+}
+
+void AActorPoolTransitionGameMode::StartOrigin(UActorPoolTravelState& State, UActorPoolSubsystem& Pool)
+{
+	FString Origin;
+	FString Sublevel;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("APTravelOrigin="), Origin)
+		|| !FParse::Value(FCommandLine::Get(), TEXT("APTravelDestination="), State.Destination)
+		|| !FParse::Value(FCommandLine::Get(), TEXT("APTravelSublevel="), Sublevel)
+		|| GetWorld()->GetPackage()->GetName() != Origin)
+	{
+		Complete(State, false, TEXT("missing fixture map paths or unexpected origin"));
+		return;
+	}
+
+	const FActorPoolAcquireResult OriginActor = AcquireOne(Pool, TEXT("TravelOrigin"));
+	if (!OriginActor.Succeeded())
+	{
+		Complete(State, false, TEXT("could not acquire persistent origin lease"));
+		return;
+	}
+	State.OriginLease = OriginActor.Handle;
+	State.Deadline = FPlatformTime::Seconds() + 60.0;
+
+	bool bRequested = false;
+	Stream = ULevelStreamingDynamic::LoadLevelInstance(GetWorld(), Sublevel, FVector::ZeroVector, FRotator::ZeroRotator, bRequested);
+	if (!bRequested || !Stream.IsValid())
+	{
+		Complete(State, false, TEXT("could not request cooked sublevel"));
+		return;
+	}
+	State.Stage = EActorPoolTransitionStage::LoadSublevel;
+}
+
+void AActorPoolTransitionGameMode::BeginSublevelUnload(UActorPoolTravelState& State, UActorPoolSubsystem& Pool)
+{
+	ULevelStreamingDynamic* Sublevel = Stream.Get();
+	if (!Sublevel || !Sublevel->IsLevelVisible() || !Sublevel->GetLoadedLevel())
+	{
+		return;
+	}
+	ULevel* Level = Sublevel->GetLoadedLevel();
+	const FActorPoolAcquireResult Scoped = AcquireOne(Pool, TEXT("StreamedLevel"), Level);
+	if (!Scoped.Succeeded() || Scoped.Actor->GetLevel() != Level || Level == GetWorld()->PersistentLevel)
+	{
+		Complete(State, false, TEXT("could not acquire an actor resident in the visible streamed level"));
+		return;
+	}
+	StreamLease = Scoped.Handle;
+	State.Stage = EActorPoolTransitionStage::UnloadSublevel;
+	Sublevel->SetShouldBeVisible(false);
+	Sublevel->SetShouldBeLoaded(false);
+	Sublevel->SetIsRequestingUnloadAndRemoval(true);
+}
+
+void AActorPoolTransitionGameMode::TravelAfterUnload(UActorPoolTravelState& State, UActorPoolSubsystem& Pool)
+{
+	if (Stream.IsValid() && Stream->GetLoadedLevel())
+	{
+		return;
+	}
+	if (Pool.Resolve(StreamLease) || !Pool.Resolve(State.OriginLease))
+	{
+		Complete(State, false, TEXT("stream unload failed to invalidate only its scoped lease"));
+		return;
+	}
+	UE_LOG(LogTemp, Display, TEXT("ActorPool streamed-level lease invalidated while the origin lease stayed active"));
+
+	State.Stage = EActorPoolTransitionStage::SeamlessTravel;
+	const FString TravelURL = State.Destination + TEXT("?game=") + GetClass()->GetPathName();
+	if (!GetWorld()->ServerTravel(TravelURL, true))
+	{
+		Complete(State, false, TEXT("server refused seamless travel"));
+	}
+}
+
+void AActorPoolTransitionGameMode::CheckDestination(UActorPoolTravelState& State, UActorPoolSubsystem& Pool)
+{
+	if (!State.bPostSeamlessTravel || GetWorld()->GetPackage()->GetName() != State.Destination)
+	{
+		return;
+	}
+	if (Pool.Resolve(State.OriginLease) || Pool.Release(State.OriginLease, EActorPoolReleaseReason::Completed) != EActorPoolReleaseResult::WrongWorld)
+	{
+		Complete(State, false, TEXT("destination accepted a lease from the old world"));
+		return;
+	}
+	const FActorPoolAcquireResult Destination = AcquireOne(Pool, TEXT("TravelDestination"));
+	if (!Destination.Succeeded() || Destination.Actor->GetWorld() != GetWorld()
+		|| Destination.Handle.WorldEpoch == State.OriginLease.WorldEpoch
+		|| Pool.Release(Destination.Handle, EActorPoolReleaseReason::Completed) != EActorPoolReleaseResult::Released)
+	{
+		Complete(State, false, TEXT("destination could not lease and release an actor in a new epoch"));
+		return;
+	}
+	Complete(State, true, TEXT("ActorPool cooked streamed unload and seamless travel verified"));
+}
+
+void AActorPoolTransitionGameMode::Complete(UActorPoolTravelState& State, bool bSuccess, const TCHAR* Message)
+{
+	State.Stage = EActorPoolTransitionStage::Finished;
+	if (bSuccess)
+	{
+		UE_LOG(LogTemp, Display, TEXT("%s"), Message);
+	}
+	else
+	{
+		UE_LOG(LogTemp, Error, TEXT("ActorPool world transition verification failed: %s"), Message);
+	}
+	UE_LOG(LogTemp, Display, TEXT("ActorPool world transition verification finished"));
+}
