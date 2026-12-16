@@ -16,11 +16,28 @@ namespace
 	constexpr double FirstX = 1100.0;
 	constexpr double SecondX = 1200.0;
 	constexpr double ThirdX = 1300.0;
+	constexpr double TransferX = 1400.0;
+	constexpr double OriginalInstigatorX = -120.0;
+	constexpr double TransferredInstigatorX = -240.0;
+
+	FString GetPeerName()
+	{
+		FString Peer;
+		FParse::Value(FCommandLine::Get(), TEXT("ActorPoolPeer="), Peer);
+		return Peer;
+	}
 } // namespace
 
 AActorPoolServerOnlyTestActor::AActorPoolServerOnlyTestActor()
 {
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+}
+
+AActorPoolProcessInstigator::AActorPoolProcessInstigator()
+{
+	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	bReplicates = true;
+	bAlwaysRelevant = true;
 }
 
 void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
@@ -38,12 +55,29 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 		bFoundReplica = true;
 		const AActorPoolNetTestActor& ReplicatedActor = **It;
 		const int64 Incarnation = ReplicatedActor.GetPoolIncarnation();
-		if (Incarnation > LastObservedIncarnation && ReplicatedActor.IsCurrentPoolPresentation(Incarnation))
+		const bool bPresenting = ReplicatedActor.IsCurrentPoolPresentation(Incarnation);
+		if (Incarnation > 0 && !bPresenting && ReplicatedActor.IsHidden() && !ReplicatedActor.GetInstigator() && LastObservedIncarnation == 0 && !bReportedInactiveJoin && GetPeerName() == TEXT("Inactive"))
 		{
+			bReportedInactiveJoin = true;
+			ServerObserveInactivePoolSnapshot(Incarnation, bSawServerOnlyReplica);
+		}
+		if (Incarnation > LastObservedIncarnation && bPresenting)
+		{
+			const double PresentedX = ReplicatedActor.GetActorLocation().X;
+			const bool bTransfer = FMath::IsNearlyEqual(PresentedX, TransferX);
+			const APawn* PresentedInstigator = ReplicatedActor.GetInstigator();
+			const bool bLocallyOwned = ReplicatedActor.GetOwner() == this;
+			const double ExpectedInstigatorX = bTransfer ? TransferredInstigatorX : OriginalInstigatorX;
+			if (!PresentedInstigator || !FMath::IsNearlyEqual(PresentedInstigator->GetActorLocation().X, ExpectedInstigatorX) || (bTransfer && bLocallyOwned != (GetPeerName() == TEXT("Late"))))
+			{
+				continue;
+			}
+
 			const int64 PreviousIncarnation = LastObservedIncarnation;
 			LastObservedIncarnation = Incarnation;
 			bReportedRemoval = false;
-			ServerObservePoolSnapshot(Incarnation, PreviousIncarnation, ReplicatedActor.GetActorLocation().X, bSawServerOnlyReplica);
+			ServerObservePoolSnapshot(Incarnation, PreviousIncarnation, PresentedX,
+				PresentedInstigator->GetActorLocation().X, bLocallyOwned, bSawServerOnlyReplica);
 		}
 	}
 	if (!bFoundReplica && LastObservedIncarnation > 0 && !bReportedRemoval)
@@ -54,11 +88,19 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 }
 
 void AActorPoolProcessController::ServerObservePoolSnapshot_Implementation(int64 Incarnation,
-	int64 PreviousIncarnation, double PresentedX, bool bServerOnlyReplicaObserved)
+	int64 PreviousIncarnation, double PresentedX, double InstigatorX, bool bLocallyOwned, bool bServerOnlyReplicaObserved)
 {
 	if (auto* Fixture = GetWorld()->GetAuthGameMode<AActorPoolNetworkTestGameMode>())
 	{
-		Fixture->ObservePoolSnapshot(*this, Incarnation, PreviousIncarnation, PresentedX, bServerOnlyReplicaObserved);
+		Fixture->ObservePoolSnapshot(*this, Incarnation, PreviousIncarnation, PresentedX, InstigatorX, bLocallyOwned, bServerOnlyReplicaObserved);
+	}
+}
+
+void AActorPoolProcessController::ServerObserveInactivePoolSnapshot_Implementation(int64 Incarnation, bool bServerOnlyReplicaObserved)
+{
+	if (auto* Fixture = GetWorld()->GetAuthGameMode<AActorPoolNetworkTestGameMode>())
+	{
+		Fixture->ObserveInactiveJoin(*this, Incarnation, bServerOnlyReplicaObserved);
 	}
 }
 
@@ -105,6 +147,10 @@ void AActorPoolNetworkTestGameMode::PostLogin(APlayerController* NewPlayer)
 	{
 		LateController = Controller;
 	}
+	else if (bAwaitingInactiveJoin && !InactiveController)
+	{
+		InactiveController = Controller;
+	}
 	else
 	{
 		Fail(TEXT("Unexpected remote connection ordering"));
@@ -114,7 +160,7 @@ void AActorPoolNetworkTestGameMode::PostLogin(APlayerController* NewPlayer)
 void AActorPoolNetworkTestGameMode::Logout(AController* Exiting)
 {
 	Super::Logout(Exiting);
-	if (bFinished || Exiting != FirstController.Get())
+	if (bFinished || Exiting != LateController.Get())
 	{
 		return;
 	}
@@ -165,7 +211,7 @@ bool AActorPoolNetworkTestGameMode::StartServerOnlyLease(UActorPoolSubsystem& Se
 void AActorPoolNetworkTestGameMode::DisconnectOwner()
 {
 	bAwaitingOwnerDisconnect = true;
-	FirstController->ClientDisconnectForPoolFixture();
+	LateController->ClientDisconnectForPoolFixture();
 }
 
 void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController& Controller)
@@ -197,9 +243,18 @@ void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController&
 		return;
 	}
 
+	FirstInstigator = GetWorld()->SpawnActor<AActorPoolProcessInstigator>(FVector(OriginalInstigatorX, 0.0, 0.0), FRotator::ZeroRotator);
+	if (!FirstInstigator)
+	{
+		Fail(TEXT("Could not create original replicated instigator"));
+		return;
+	}
+	FirstInstigator->SetOwner(&Controller);
+
 	Pool = Registration.Id;
 	FActorPoolAcquireParams Params;
 	Params.Owner = &Controller;
+	Params.Instigator = FirstInstigator.Get();
 	Params.Transform.SetLocation(FVector(FirstX, 0.0, 0.0));
 	const FActorPoolAcquireResult Result = Service->Acquire(Pool, Params);
 	if (!Result.Succeeded())
@@ -218,7 +273,7 @@ void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController&
 }
 
 void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessController& ConnectionOwner,
-	int64 Incarnation, int64 PreviousIncarnation, double PresentedX, bool bServerOnlyReplicaObserved)
+	int64 Incarnation, int64 PreviousIncarnation, double PresentedX, double InstigatorX, bool bLocallyOwned, bool bServerOnlyReplicaObserved)
 {
 	if (bFinished || !IsValid(Actor))
 	{
@@ -227,6 +282,30 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 	if (bServerOnlyReplicaObserved)
 	{
 		Fail(TEXT("A remote client observed the ServerOnly comparison actor"));
+		return;
+	}
+
+	if (TransferIncarnation > 0 && Incarnation == TransferIncarnation)
+	{
+		const bool bPreviousOwner = &ConnectionOwner == FirstController.Get();
+		const bool bNewOwner = &ConnectionOwner == LateController.Get();
+		if (!bPreviousOwner && !bNewOwner)
+		{
+			return;
+		}
+		const int64 PriorIncarnation = ThirdIncarnation > 0 ? ThirdIncarnation : SecondIncarnation;
+		if (PreviousIncarnation < SecondIncarnation || PreviousIncarnation > PriorIncarnation || !FMath::IsNearlyEqual(PresentedX, TransferX) || !FMath::IsNearlyEqual(InstigatorX, TransferredInstigatorX) || bLocallyOwned != bNewOwner || Actor->IsCurrentPoolAction(PriorIncarnation, ConnectionOwner) || Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner) != bNewOwner)
+		{
+			Fail(TEXT("Owner/instigator transfer did not converge or permitted a stale owner action"));
+			return;
+		}
+		bTransferObservedByPreviousOwner |= bPreviousOwner;
+		bTransferObservedByNewOwner |= bNewOwner;
+		if (bTransferObservedByPreviousOwner && bTransferObservedByNewOwner)
+		{
+			UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess TRANSFER_OBSERVED"));
+			DisconnectOwner();
+		}
 		return;
 	}
 
@@ -247,6 +326,7 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 		bFirstObserved = true;
 		FActorPoolAcquireParams Params;
 		Params.Owner = &ConnectionOwner;
+		Params.Instigator = FirstInstigator.Get();
 		Params.Transform.SetLocation(FVector(SecondX, 0.0, 0.0));
 		const FActorPoolAcquireResult Next = Service->Acquire(Pool, Params);
 		if (!Next.Succeeded() || Next.Actor != Actor.Get())
@@ -289,7 +369,7 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 		}
 		else
 		{
-			DisconnectOwner();
+			BeginInactiveJoin();
 		}
 		return;
 	}
@@ -302,8 +382,58 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 			return;
 		}
 		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess RELEVANCY_OBSERVED"));
-		DisconnectOwner();
+		BeginInactiveJoin();
 	}
+}
+
+void AActorPoolNetworkTestGameMode::BeginInactiveJoin()
+{
+	UActorPoolSubsystem* Service = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
+	if (!Service || Service->Release(Lease, EActorPoolReleaseReason::Completed) != EActorPoolReleaseResult::Released || !IsValid(Actor) || Actor->GetOwner() || Actor->GetInstigator() || Service->Resolve(Lease))
+	{
+		Fail(TEXT("Release did not clear the first owner and instigator"));
+		return;
+	}
+
+	bAwaitingInactiveJoin = true;
+	UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess INACTIVE_READY"));
+}
+
+void AActorPoolNetworkTestGameMode::ObserveInactiveJoin(AActorPoolProcessController& ConnectionOwner,
+	int64 Incarnation, bool bServerOnlyReplicaObserved)
+{
+	if (bFinished || !bAwaitingInactiveJoin || &ConnectionOwner != InactiveController.Get())
+	{
+		return;
+	}
+	if (bServerOnlyReplicaObserved || !IsValid(Actor) || Incarnation != Actor->GetPoolIncarnation())
+	{
+		Fail(TEXT("Inactive join observed the wrong lifetime or an unintended ServerOnly replica"));
+		return;
+	}
+	bAwaitingInactiveJoin = false;
+	UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess INACTIVE_JOIN_OBSERVED"));
+
+	LateInstigator = GetWorld()->SpawnActor<AActorPoolProcessInstigator>(FVector(TransferredInstigatorX, 0.0, 0.0), FRotator::ZeroRotator);
+	UActorPoolSubsystem* Service = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
+	if (!Service || !LateInstigator || !LateController)
+	{
+		Fail(TEXT("Could not prepare the new owner and instigator"));
+		return;
+	}
+	LateInstigator->SetOwner(LateController.Get());
+	FActorPoolAcquireParams Params;
+	Params.Owner = LateController.Get();
+	Params.Instigator = LateInstigator.Get();
+	Params.Transform.SetLocation(FVector(TransferX, 0.0, 0.0));
+	const FActorPoolAcquireResult Result = Service->Acquire(Pool, Params);
+	if (!Result.Succeeded() || Result.Actor != Actor.Get() || Actor->GetOwner() != LateController.Get() || Actor->GetInstigator() != LateInstigator.Get() || Actor->GetPoolIncarnation() <= Incarnation)
+	{
+		Fail(TEXT("Reuse did not apply the new authoritative owner and instigator"));
+		return;
+	}
+	Lease = Result.Handle;
+	TransferIncarnation = Actor->GetPoolIncarnation();
 }
 
 void AActorPoolNetworkTestGameMode::ObservePoolReplicaGone(AActorPoolProcessController& ConnectionOwner,
@@ -318,12 +448,11 @@ void AActorPoolNetworkTestGameMode::ObservePoolReplicaGone(AActorPoolProcessCont
 		Fail(TEXT("A remote client observed the ServerOnly comparison actor"));
 		return;
 	}
-	if (bAwaitingDrainRemoval && &ConnectionOwner == LateController.Get())
+	if (bAwaitingDrainRemoval && &ConnectionOwner == FirstController.Get())
 	{
 		UActorPoolSubsystem* Service = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
 		const AActor* ServerOnlyActor = Service ? Service->Resolve(ServerOnlyLease) : nullptr;
-		const int64 DrainedIncarnation = ThirdIncarnation > 0 ? ThirdIncarnation : SecondIncarnation;
-		if (LastIncarnation < SecondIncarnation || LastIncarnation > DrainedIncarnation || !ServerOnlyActor || ServerOnlyActor->GetIsReplicated())
+		if (LastIncarnation != TransferIncarnation || !ServerOnlyActor || ServerOnlyActor->GetIsReplicated())
 		{
 			Fail(TEXT("Drain or ServerOnly comparison lease did not survive the cleanup checkpoint"));
 			return;
@@ -351,6 +480,7 @@ void AActorPoolNetworkTestGameMode::ObservePoolReplicaGone(AActorPoolProcessCont
 	}
 	FActorPoolAcquireParams Params;
 	Params.Owner = &ConnectionOwner;
+	Params.Instigator = FirstInstigator.Get();
 	Params.Transform.SetLocation(FVector(ThirdX, 0.0, 0.0));
 	const FActorPoolAcquireResult Next = Service->Acquire(Pool, Params);
 	if (!Next.Succeeded() || Next.Actor != Actor.Get())

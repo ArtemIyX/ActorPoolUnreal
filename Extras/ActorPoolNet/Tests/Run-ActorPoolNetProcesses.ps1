@@ -106,11 +106,13 @@ try {
 				Start-PoolPeer -Arguments @($Game, '-server', "-port=$Port") -Log $ServerLog
 			}
 			Wait-PoolMarker -Marker READY -Log $ServerLog
-			Start-PoolPeer -Arguments @($ClientUrl, '-game') -Log (Join-Path $Logs 'initial-client.log')
+			Start-PoolPeer -Arguments @($ClientUrl, '-game', '-ActorPoolPeer=Initial') -Log (Join-Path $Logs 'initial-client.log')
 			Wait-PoolMarker -Marker REUSE_OBSERVED -Log $ServerLog
-			Start-PoolPeer -Arguments @($ClientUrl, '-game') -Log (Join-Path $Logs 'late-client.log')
+			Start-PoolPeer -Arguments @($ClientUrl, '-game', '-ActorPoolPeer=Late') -Log (Join-Path $Logs 'late-client.log')
+			Wait-PoolMarker -Marker INACTIVE_READY -Log $ServerLog
+			Start-PoolPeer -Arguments @($ClientUrl, '-game', '-ActorPoolPeer=Inactive') -Log (Join-Path $Logs 'inactive-client.log')
 			Wait-PoolMarker -Marker PASS -Log $ServerLog
-			foreach ($Checkpoint in @('OWNER_DISCONNECTED', 'SERVER_ONLY_ABSENT', 'DRAIN_OBSERVED')) {
+			foreach ($Checkpoint in @('INACTIVE_JOIN_OBSERVED', 'TRANSFER_OBSERVED', 'OWNER_DISCONNECTED', 'SERVER_ONLY_ABSENT', 'DRAIN_OBSERVED')) {
 				if (-not (Select-String -LiteralPath $ServerLog -Pattern "ActorPoolNetProcess $Checkpoint" -SimpleMatch -Quiet)) {
 					throw "Required checkpoint $Checkpoint missing in $ServerLog"
 				}
@@ -118,7 +120,8 @@ try {
 			if ($Relevancy -and -not (Select-String -LiteralPath $ServerLog -Pattern 'ActorPoolNetProcess RELEVANCY_OBSERVED' -SimpleMatch -Quiet)) {
 				throw "Relevancy checkpoint missing in $ServerLog"
 			}
-			foreach ($LogPath in @($ServerLog, (Join-Path $Logs 'initial-client.log'), (Join-Path $Logs 'late-client.log'))) {
+			foreach ($LogPath in @($ServerLog, (Join-Path $Logs 'initial-client.log'),
+					(Join-Path $Logs 'late-client.log'), (Join-Path $Logs 'inactive-client.log'))) {
 				if ($PacketLagMs -gt 0 -and -not (Select-String -LiteralPath $LogPath -Pattern "PktLag set to $PacketLagMs" -SimpleMatch -Quiet)) {
 					throw "Packet lag configuration unverified in $LogPath"
 				}

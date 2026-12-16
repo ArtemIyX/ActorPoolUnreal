@@ -2,6 +2,7 @@
 
 #include "ActorPoolHandle.h"
 #include "GameFramework/GameModeBase.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "ActorPoolNetworkProcessFixture.generated.h"
 
@@ -18,6 +19,15 @@ public:
 };
 
 UCLASS()
+class AActorPoolProcessInstigator final : public APawn
+{
+	GENERATED_BODY()
+
+public:
+	AActorPoolProcessInstigator();
+};
+
+UCLASS()
 class AActorPoolProcessController final : public APlayerController
 {
 	GENERATED_BODY()
@@ -26,7 +36,11 @@ public:
 	virtual void PlayerTick(float DeltaSeconds) override;
 
 	UFUNCTION(Server, Reliable)
-	void ServerObservePoolSnapshot(int64 Incarnation, int64 PreviousIncarnation, double PresentedX, bool bServerOnlyReplicaObserved);
+	void ServerObservePoolSnapshot(int64 Incarnation, int64 PreviousIncarnation, double PresentedX,
+		double InstigatorX, bool bLocallyOwned, bool bServerOnlyReplicaObserved);
+
+	UFUNCTION(Server, Reliable)
+	void ServerObserveInactivePoolSnapshot(int64 Incarnation, bool bServerOnlyReplicaObserved);
 
 	UFUNCTION(Server, Reliable)
 	void ServerObservePoolReplicaGone(int64 LastIncarnation, bool bServerOnlyReplicaObserved);
@@ -38,6 +52,7 @@ private:
 	int64 LastObservedIncarnation = 0;
 	bool bReportedRemoval = false;
 	bool bSawServerOnlyReplica = false;
+	bool bReportedInactiveJoin = false;
 };
 
 UCLASS()
@@ -52,12 +67,14 @@ public:
 	virtual void Logout(AController* Exiting) override;
 
 	void ObservePoolSnapshot(AActorPoolProcessController& ConnectionOwner, int64 Incarnation,
-		int64 PreviousIncarnation, double PresentedX, bool bServerOnlyReplicaObserved);
+		int64 PreviousIncarnation, double PresentedX, double InstigatorX, bool bLocallyOwned, bool bServerOnlyReplicaObserved);
+	void ObserveInactiveJoin(AActorPoolProcessController& ConnectionOwner, int64 Incarnation, bool bServerOnlyReplicaObserved);
 	void ObservePoolReplicaGone(AActorPoolProcessController& ConnectionOwner, int64 LastIncarnation, bool bServerOnlyReplicaObserved);
 
 private:
 	void StartFirstLease(AActorPoolProcessController& Controller);
 	bool StartServerOnlyLease(UActorPoolSubsystem& Service);
+	void BeginInactiveJoin();
 	void DisconnectOwner();
 	void Fail(const TCHAR* Reason);
 
@@ -70,12 +87,25 @@ private:
 	UPROPERTY()
 	TObjectPtr<AActorPoolProcessController> LateController;
 
+	UPROPERTY()
+	TObjectPtr<AActorPoolProcessController> InactiveController;
+
+	UPROPERTY()
+	TObjectPtr<AActorPoolProcessInstigator> FirstInstigator;
+
+	UPROPERTY()
+	TObjectPtr<AActorPoolProcessInstigator> LateInstigator;
+
 	FActorPoolId Pool;
 	FActorPoolHandle Lease;
 	FActorPoolHandle ServerOnlyLease;
 	int64 FirstIncarnation = 0;
 	int64 SecondIncarnation = 0;
 	int64 ThirdIncarnation = 0;
+	int64 TransferIncarnation = 0;
+	bool bAwaitingInactiveJoin = false;
+	bool bTransferObservedByPreviousOwner = false;
+	bool bTransferObservedByNewOwner = false;
 	bool bFirstObserved = false;
 	bool bSecondObserved = false;
 	bool bLateObserved = false;
