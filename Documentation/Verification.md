@@ -60,6 +60,7 @@ The Unreal harness generates its project in a temporary directory. Unit fixtures
 | T43 | `Scheduler.DeferredInbox` | An acquire completion can be claimed once. An abandoned completion releases its lease and makes its actor available again. |
 | T44 | Portable `ReadyFairness` | A large ready demand yields to a smaller pool. A low-priority trim also advances alongside the growth workload. |
 | T45 | `ProfileRetentionGc` | Full GC retains a registered profile through an outstanding draining lease. The profile becomes collectable after drain finishes. |
+| T46 | `Capacity.DrainAndTrim` | Begin drain with one active lease and one free spare. The spare is physically destroyed while the held lease still resolves, and returning the held lease completes the drain. The focused non-unity run passed (`APT46/7fd5315694054b94ba1bb9cc74d06492`). |
 | T48 | `Blueprint.ClassCompatibility` | An incompatible output class fails before lease creation. A matching class acquires, resolves, and releases through the Blueprint library. |
 | T49 | `DestroyRefusal` | Engine destroy refusal leaves the actor non-issuable and charged against both caps. Authoritative removal confirms EndPlay and releases capacity without reviving the lease. The focused run passed at `APD49/fc613a7bdbee40d39b3c938c3e6ecbc5/automation/index.json`. |
 | T50 | `WorldTypePolicy` | Game and PIE worlds initialize separate subsystems. Editor-preview world initialization and Blueprint acquire are excluded. |

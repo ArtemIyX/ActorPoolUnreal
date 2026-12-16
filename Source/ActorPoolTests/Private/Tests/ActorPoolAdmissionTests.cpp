@@ -52,6 +52,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPoolDrainAndTrimTest, "ActorPool.Engine.C
 
 bool FActorPoolDrainAndTrimTest::RunTest(const FString& Parameters)
 {
+	UActorPoolSettings* Settings = GetMutableDefault<UActorPoolSettings>();
+	TGuardValue DestroyLimit(Settings->MaxDestroysPerFrame, 4);
+	TGuardValue SchedulerBudget(Settings->SchedulerBudgetMs, 1000.0);
 	FActorPoolTestWorld Fixture;
 	UActorPoolSubsystem* Service = Fixture.GetPoolSubsystem();
 	if (!TestNotNull(TEXT("World has the pool subsystem"), Service))
@@ -84,9 +87,38 @@ bool FActorPoolDrainAndTrimTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Trim honors the configured minimum"), Service->GetStats(Registration.Id).Live, 1);
 	TestEqual(TEXT("Trim reclaims empty trailing storage"), Service->GetStats(Registration.Id).ResidentPages, 1);
 
+	if (!TestEqual(TEXT("Rewarm one spare before draining"),
+			Service->PrewarmImmediate(Registration.Id, 1, true, EActorPoolCreationBudget::LoadingOverride), 1))
+	{
+		return false;
+	}
+	const FActorPoolAcquireResult Spare = Service->Acquire(Registration.Id, {});
+	if (!TestTrue(TEXT("Identify the spare physical actor"), Spare.Succeeded() && Spare.Actor != Held.Actor)
+		|| !TestEqual(TEXT("Return the spare to the free list before draining"),
+			Service->Release(Spare.Handle, EActorPoolReleaseReason::Completed), EActorPoolReleaseResult::Released))
+	{
+		return false;
+	}
+	const TWeakObjectPtr<AActor> FreeActor(Spare.Actor);
+	const FActorPoolStats BeforeDrain = Service->GetStats(Registration.Id);
+	TestTrue(TEXT("The spare physical actor exists before drain"), FreeActor.IsValid());
+	TestEqual(TEXT("Drain begins with exactly one outstanding lease"), BeforeDrain.Active, 1);
+	TestEqual(TEXT("Drain begins with exactly one free actor"), BeforeDrain.Free, 1);
+
 	TestTrue(TEXT("Drain starts"), Service->UnregisterPool(Registration.Id));
 	TestTrue(TEXT("Drain preserves an outstanding lease"), Service->Resolve(Held.Handle) == Held.Actor);
 	TestEqual(TEXT("Drain rejects new leases"), Service->Acquire(Registration.Id, {}).Error, EActorPoolAcquireError::PoolRetiring);
+	for (int32 Pump = 0; Pump < 8 && Service->GetStats(Registration.Id).Live > 1; ++Pump)
+	{
+		Service->Tick(0.0f);
+	}
+	const FActorPoolStats AfterSpare = Service->GetStats(Registration.Id);
+	TestFalse(TEXT("Drain destroys the free physical actor"), FreeActor.IsValid());
+	TestEqual(TEXT("Drain retired exactly the free actor"), AfterSpare.RetiredActors, BeforeDrain.RetiredActors + 1);
+	TestEqual(TEXT("Drain cleared free capacity while retaining the held actor"), AfterSpare.Live, 1);
+	TestEqual(TEXT("The held actor remains active after the free actor retires"), AfterSpare.Active, 1);
+	TestTrue(TEXT("The held lease still resolves after the free actor retires"), Service->Resolve(Held.Handle) == Held.Actor);
+
 	TestEqual(TEXT("Returning an outstanding lease retires its actor"), Service->Release(Held.Handle, EActorPoolReleaseReason::Completed),
 		EActorPoolReleaseResult::Retired);
 	for (int32 Pump = 0; Pump < 8 && Service->FindPool(Definition).IsSet(); ++Pump)
