@@ -5,13 +5,14 @@ ActorPool 2.0 is a lease-based pooling runtime for Unreal Engine 5.7 and C++20. 
 - [Quick start](Documentation/QuickStart.md) for C++ and Blueprint
 - [Lifecycle and eligibility](Documentation/Lifecycle.md) for reusable actors and custom adapters
 - [Migration from 1.x](Documentation/Migration.md) for existing C++ and Blueprint content
+- [Verification and benchmark results](Documentation/Verification.md)
 - [Changelog](CHANGELOG.md)
 
 ## 2.0 development status
 
 The core targets local and server-only pools of non-replicated actors. Pool state and leases are world-local. Replicated actor pooling requires a separately qualified companion integration.
 
-The development build has passed UE 5.7 Win64 Development Editor and headless pool automation for lease reuse, lifecycle, Blueprint contracts, and external invalidation. The release matrix separately tracks cooked builds, additional platforms, and networking backends.
+The preview has passed UE 5.7 Win64 Development Editor automation, Development and Shipping packaging, and a packaged Development startup smoke. The optional awake networking companion passed separate-process listen and dedicated tests with simulated lag and loss. See the verification report for the exact configurations and remaining gates.
 
 ## Build and test
 

@@ -1,0 +1,83 @@
+# ActorPool 2.0 preview verification
+
+The Win64 runs used Unreal Engine 5.7.4 CL 51494982, Visual Studio 2026 x64 MSVC 19.52, and Windows SDK 10.0.26100.0. Evidence paths are relative to the runner machine's temporary directory. Reproduce the runs with the [headless verification commands](../Tests/Scripts/README.md).
+
+## Build and correctness evidence
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| 1.x baseline at `f74efd1` | Win64 Development Editor build passed in an isolated temporary host. | `ActorPoolVerification/75a5f2c6d3774786b05476d22dede385/build.log` |
+| Portable C++20 with MSVC | CTest Debug 4/4, Release 4/4. Suites cover storage and its 100-seed model, recycler, scheduler/inbox and prewarm tickets. | `ActorPoolPortableFinal-674128/Testing/Temporary/LastTest.log` |
+| 2.0 runtime editor and automation | Win64 Development Editor build and 28/28 headless tests passed with zero automation warnings and failures. The tests include saved example reload, cancel-before-enable, provider drain, level removal, preview-world exclusion, pause and time dilation, and profile GC retention. | `ActorPoolClockGcRun/e660a9ff0ef34f2e964825c16e62294f/{build.log,automation/index.json}` |
+| Win64 cooked Development and Shipping | Build, cook, stage and archive passed on the 17-test runtime snapshot. Game receipts and staged files exclude `ActorPoolTests`. The Development package mounted ActorPool and exited cleanly from a NullRHI smoke launch. | `ActorPoolReleaseCoreFinal/4e8489a611944ea3a86ecf1797aad9c5/{receipts-Development,receipts-Shipping,packaged-development.log}` |
+| Optional editor inspector | Isolated Win64 Development Editor build and 3/3 inspector tests passed. One fixture warned that it began world teardown twice. | `ActorPoolVerification/167e44ae2b414a0893263b08e2c4542d/{build.log,automation/index.json}` |
+| Optional network protocol | Isolated Win64 Development Editor build and 3/3 lifetime tests passed for awake adapter behavior, ordering and wire format. | `ActorPoolVerification/5137835da30044adb1eaadb22a2b7bd6/{build.log,automation/index.json}` |
+| Optional network in separate processes | Listen and dedicated generic replication passed with two remote clients, 60 ms simulated latency, and 5% packet loss. Verified reuse, stale RPC rejection, non-owner rejection, late join, and relevancy re-entry. | `APNet/e37a7ef762/Listen/server.log`, `APNet/faa8a5e758/Dedicated/server.log` |
+| Optional AI module | Isolated Win64 Development Editor build and 2/2 headless pawn/controller contract tests passed. | `ActorPoolVerification/910912c69318452788420961cf15fdc2/{ubt-ai-layout.log,automation-ai-layout/index.json}` |
+| Win64 combined non-unity | Development Editor built separate C++ translation units for core, Net, Editor, Niagara, and AI. All 38 headless tests passed with zero warnings or failures. | `APUEAll/a4f09508a5014337843a6e70dddd98c2/{build.log,automation/index.json}` |
+| Cooked Blueprint examples | Win64 non-unity Development and Shipping build, cook, stage, and archive passed. Both excluded the test module. A packaged Development game loaded both profiles and verified Blueprint activation and reset. The Shipping cook produced all three sample packages. | `APC3/b06eedb97e6c4977b3c371dc5807ce43/{packaged-examples.log,cooked-sample-files.txt}` |
+| 30-minute soak | A detached headless run passed with 209,709 iterations, 3,355,368 acquisitions, 18,826 external destructions, 2,621 world replacements, and 5,242 explicit GC cycles. This soak used the earlier verified core snapshot and transient world replacement. | `ActorPoolStress30MinFinal/7be4a549ee374badb2f28bd7c458b3f8/automation/index.json` |
+| Short soak | Five seconds of churn passed with 9,336 acquisitions, 52 external destructions, 7 world replacements, and 14 explicit GC cycles. | `ActorPoolStressSmokeRetry/a723fcf91efa418f834ae0952b1603ce/automation/index.json` |
+| Optional Niagara module | Isolated Win64 Development Editor build passed and 2/2 headless tests passed. | `ActorPoolVerification/047a43c4709243b28c5bfc9b1d32c819/{ubt-niagara-final.log,automation-niagara/index.json}` |
+
+The Unreal harness generates its project in a temporary directory. Unit fixtures use transient worlds and self-contained test data. The core Development package smoke verifies startup and module mounting. The benchmark companion separately exercises packaged Development and Shipping actor lifecycles.
+
+| Design case | Evidence in the 28-test run | Scope |
+| --- | --- | --- |
+| T15 | `SelfReleaseAndProviderDrain` | A self-release requested during prepare skips initialization and enable, runs reset once, and yields no active lease. |
+| T27 | `PauseAndDilation` | Real-time expiry proceeds on a paused world tick. Game-time expiry follows the resumed world clock and time dilation. |
+| T33 | `StreamedLevelRemoval` | Engine visibility transitions on an in-memory level invalidate scoped actors and leave the persistent pool usable. A cooked streaming map and seamless travel still need coverage. |
+| T35 | `BlueprintOnlyLifecycle`, `Examples.LoadAndReuse` | Blueprint event dispatch works in the generated fixture and after reloading the saved Blueprint and its Local and ServerOnly profiles. The saved actor resets and reuses, and the old lease stays invalid. |
+| T37 | `SelfReleaseAndProviderDrain` | Live and draining plans prevent provider unregistration. The provider can unregister after final actor retirement. The test exercises the provider contract in a transient Game world. A PIE module or Live Coding reload still needs qualification. |
+| T45 | `ProfileRetentionGc` | Full GC retains a registered profile through an outstanding draining lease. The profile becomes collectable after drain finishes. |
+| T50 | `WorldTypePolicy` | Game and PIE worlds initialize separate subsystems. Editor-preview world initialization and Blueprint acquire are excluded. |
+
+### Portable reproduction
+
+Run from the plugin root with CMake and Visual Studio installed. Use a fresh output directory for each snapshot.
+
+```powershell
+$ActorPoolPortableBuild = Join-Path ([System.IO.Path]::GetTempPath()) "ActorPoolPortable-$([guid]::NewGuid().ToString('N'))"
+cmake -S Tests/Native -B $ActorPoolPortableBuild -A x64
+cmake --build $ActorPoolPortableBuild --config Debug
+ctest --test-dir $ActorPoolPortableBuild -C Debug --output-on-failure
+cmake --build $ActorPoolPortableBuild --config Release
+ctest --test-dir $ActorPoolPortableBuild -C Release --output-on-failure
+```
+
+The measured CTest wall times were 1.34 seconds for Debug and 0.65 seconds for Release. MSBuild emitted its temporary-directory incremental-build warning. Both configurations built in the new output tree.
+
+## Benchmarks
+
+The legacy `f74efd1` Development Editor run measured p50/p95 of 58.06/83.75 µs for native spawn/destroy, 2.34/3.25 µs for 1.x warm reuse, and 40.00/89.21 µs for 1.x cold prewarm. The legacy fixture uses the same sampling schedule and transforms with an `IPoolable` TargetPoint subclass. Its implementation order and reserve behavior differ from 2.0. Keep each run's native control with its results when comparing the two sessions. [Reproduction and 264 raw legacy samples](../Tests/Benchmarks/Legacy/README.md)
+
+The native Release run on a Ryzen 9 9950X3D covered 280 trials and 2.8 million warm acquire/release pairs. The instrumented warm loops recorded zero allocations. Trial p95 ranged from 100 to 200 ns per pair. All five 10,000-slot, single-pool, 50% occupancy trials reported 100 ns p95, at approximately the measured timer granularity. This measures native metadata operations. Raw CSV and the summary are under `ActorPoolNativeBenchmark/{samples.csv,summary.csv}`.
+
+The Win64 Development Editor actor benchmark used NullRHI and matched the actor class and transform sequence. Warm and native timings are per-operation means across timed batches. The cold column measures per-actor prewarm cost over eight repeats.
+
+| Path | Samples | p50 µs/op | p95 µs/op | Max µs/op |
+| --- | ---: | ---: | ---: | ---: |
+| Native spawn and destroy | 128 | 41.69688 | 56.52344 | 60.29063 |
+| Warm acquire and release | 128 | 1.29063 | 1.39531 | 1.97187 |
+| Cold prewarm | 8 | 35.25312 | 42.83437 | 42.83437 |
+
+The [reference CSV](../Tests/Benchmarks/UE57-Win64-DevelopmentEditor-NullRHI.csv) contains the editor actor samples. Runner output is under `ActorPoolBenchmarkFinalRun/8785bda7a6e84d489736fb3dbace81d8/{editor.log,automation/index.json}`.
+
+The Win64 packaged benchmark companion ran the complete 768-sample matrix in each of Development and Shipping with NullRHI, yielding 49,152 actor operations per configuration. No GC completed during the sampled frame intervals. Values below are p95 game-thread microseconds per actor, derived from 128 timed group samples in each cell.
+
+| Configuration | Actor | Native spawn/destroy | Warm acquire/release | Cold prewarm |
+| --- | --- | ---: | ---: | ---: |
+| Development | `ATargetPoint` | 10.127 | 0.897 | 8.448 |
+| Development | `ATriggerBox` | 20.155 | 5.317 | 17.219 |
+| Shipping | `ATargetPoint` | 7.092 | 0.745 | 5.892 |
+| Shipping | `ATriggerBox` | 14.189 | 3.359 | 12.459 |
+
+- Development [raw samples](../Extras/ActorPoolBenchmarks/Results/Win64-Development/samples.csv) and [run metadata](../Extras/ActorPoolBenchmarks/Results/Win64-Development/metadata.json).
+- Shipping [raw samples](../Extras/ActorPoolBenchmarks/Results/Win64-Shipping/samples.csv) and [run metadata](../Extras/ActorPoolBenchmarks/Results/Win64-Shipping/metadata.json).
+
+## Qualification still required
+
+- **Core T01–T50.** Finish mapping the remaining cases to explicit assertions. Priorities include seamless travel and cooked streaming (T07/T33), actual PIE provider reload (T37), component and movement behavior under collision and physics (T19–T24), diagnostics-off allocation parity (T40), and an engine fixture that injects destroy refusal (T49). The 30-minute T41 run covers transient world replacement and explicit GC. Seamless travel and cooked streaming remain separate gates.
+- **Network N01–N15.** Separate-process awake generic tests cover rapid reuse, stale RPCs, relevancy re-entry, active late join, and the recorded loss/latency (N01/N02/N06 and portions of N03/N07/N08). Dormancy and dormant reuse (N04/N05/N14), versioned movement and subobjects (N09/N10), non-replication observed from a remote client (N11), broader disconnect/shrink behavior (N13), and Replication Graph and Iris qualification (N12) need separate evidence. N15 applies if the prediction extension ships.
+- **Platforms and content.** UBT reported the required Linux SDK `v26_clang-20.1.8-rockylinux8` invalid. The installed engine also lacks Linux Development and Shipping target receipts and link objects. Verify representative 1.x project assets, rendered Niagara simulation, project AI, and interactive inspector behavior.
+- **Performance.** Measure end-to-end frame percentiles, allocations and retained memory under representative rendered and networked workloads before promoting the preview to a release claim.
