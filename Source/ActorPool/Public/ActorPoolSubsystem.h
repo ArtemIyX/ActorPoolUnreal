@@ -49,6 +49,14 @@ public:
 	[[nodiscard]] FActorPoolAcquireResult AcquireInitialized(FActorPoolId Pool, const FActorPoolAcquireParams& Params,
 		TFunctionRef<bool(AActor&)> InitializeActor, const UClass* RequiredClass = nullptr);
 
+	template <typename T>
+	[[nodiscard]] TActorPoolAcquireResult<T> Acquire(FActorPoolId Pool, const FActorPoolAcquireParams& Params)
+	{
+		static_assert(TIsDerivedFrom<T, AActor>::IsDerived);
+		const FActorPoolAcquireResult Result = AcquireInitialized(Pool, Params, [](AActor&) { return true; }, T::StaticClass());
+		return {Result.Handle, static_cast<T*>(Result.Actor), Result.Error};
+	}
+
 	template <typename T, typename F>
 	[[nodiscard]] FActorPoolAcquireResult AcquireInitialized(FActorPoolId Pool, const FActorPoolAcquireParams& Params, F&& InitializeActor)
 	{
@@ -66,13 +74,16 @@ public:
 	[[nodiscard]] FActorPoolHandle GetHandleForActor(const AActor& Actor) const;
 
 	[[nodiscard]] bool ReserveMetadata(FActorPoolId Pool, int32 Count);
-	[[nodiscard]] int32 PrewarmImmediate(FActorPoolId Pool, int32 Target, bool bTargetFree = true);
+	[[nodiscard]] int32 PrewarmImmediate(FActorPoolId Pool, int32 Target, bool bTargetFree = true,
+		EActorPoolCreationBudget Budget = EActorPoolCreationBudget::FrameQuota);
 	[[nodiscard]] bool SchedulePrewarm(FActorPoolId Pool, int32 Target, bool bTargetFree = true);
 	[[nodiscard]] ActorPool::Scheduling::FPrewarmTicket QueuePrewarm(FActorPoolId Pool, int32 Target, EActorPoolPrewarmMode Mode);
 	[[nodiscard]] ActorPool::Scheduling::EPrewarmTicketResult PollPrewarm(ActorPool::Scheduling::FPrewarmTicket Ticket,
 		ActorPool::Scheduling::FPrewarmResult& Out, bool bConsumeTerminal = false);
 	[[nodiscard]] bool CancelPrewarm(ActorPool::Scheduling::FPrewarmTicket Ticket);
 	[[nodiscard]] bool TrimIdle(FActorPoolId Pool, int32 Count);
+	// Change the live quota inside the configured capacity range without revoking active leases.
+	[[nodiscard]] bool SetMaxCapacity(FActorPoolId Pool, int32 Capacity);
 	[[nodiscard]] bool RequestSelfRelease(const FActorPoolHandle& Lease, EActorPoolReleaseReason Reason);
 	[[nodiscard]] bool InvalidateComponentPlan(const FActorPoolHandle& Lease);
 	[[nodiscard]] FTimerHandle SetLeaseTimer(const FActorPoolHandle& Lease, float Seconds, bool bLoop,
@@ -99,8 +110,9 @@ private:
 
 	void OnWorldTeardown(UWorld* World);
 	void PumpDeferredCommands(double Now, int32 Quota);
-	EActorPoolAcquireError CreateFreeActor(FActorPoolId Pool);
+	EActorPoolAcquireError CreateFreeActor(FActorPoolId Pool, EActorPoolCreationBudget Budget = EActorPoolCreationBudget::FrameQuota);
 	void RetireActor(FActorPoolId Pool, uint32 Slot, EActorPoolReleaseReason Reason);
+	void PrepareRetirement(FActorPoolId Pool, uint32 Slot, EActorPoolReleaseReason Reason);
 	EActorPoolReleaseResult ReleaseInternal(const FActorPoolHandle& Lease, EActorPoolReleaseReason Reason);
 
 	TUniquePtr<FActorPoolRegistry, FActorPoolRegistryDeleter> Registry;

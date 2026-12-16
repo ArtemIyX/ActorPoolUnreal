@@ -266,6 +266,25 @@ struct FActorPoolAcquireResult
 	}
 };
 
+template <typename T>
+struct TActorPoolAcquireResult
+{
+	FActorPoolHandle Handle;
+	T* Actor = nullptr;
+	EActorPoolAcquireError Error = EActorPoolAcquireError::InvalidPool;
+
+	[[nodiscard]] bool Succeeded() const
+	{
+		return Error == EActorPoolAcquireError::None && Actor != nullptr && Handle.IsSet();
+	}
+};
+
+enum class EActorPoolCreationBudget : uint8
+{
+	FrameQuota,
+	LoadingOverride
+};
+
 USTRUCT(BlueprintType)
 struct ACTORPOOL_API FActorPoolBlueprintContext
 {

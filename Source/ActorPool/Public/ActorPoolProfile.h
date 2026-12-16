@@ -14,10 +14,15 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Actor Pool")
 	TSoftClassPtr<AActor> ActorClass;
 
-	// Stable identity chosen by the author. The asset name is the fallback.
+	// An explicit name can share a registration across profile assets. The asset's full identity is the fallback.
 	UPROPERTY(EditAnywhere, Category = "Actor Pool")
 	FName ProfileName;
 
 	UPROPERTY(EditAnywhere, Category = "Actor Pool")
 	FActorPoolOptions Options;
+
+	[[nodiscard]] FName GetPoolIdentity() const
+	{
+		return ProfileName.IsNone() ? FName(*GetPathName()) : ProfileName;
+	}
 };

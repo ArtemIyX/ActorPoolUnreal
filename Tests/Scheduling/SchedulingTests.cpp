@@ -42,6 +42,9 @@ namespace
 		CHECK(!Queue.Remove(A));
 		CHECK(Queue.Set(A, EClock::Game, 10));
 		CHECK(Queue.Set(C, EClock::Real, 3));
+		CHECK(Queue.CountDue(1, 4, 3) == 2);
+		CHECK(Queue.CountDue(1, 4, 2) == 1);
+		CHECK(Queue.CountDue(2, 4, 3) == 0);
 		CHECK(!Queue.Remove(A));
 		CHECK(!Queue.Set(A, EClock::Game, 1));
 		CHECK(Queue.PopDue(EClock::Game, 4, Out) && Out == B);
@@ -128,6 +131,7 @@ namespace
 		CHECK(Inbox.Complete(A, { ECompletionState::Completed, Lease, 0 }, 17) == EInboxResult::Accepted);
 		Inbox.Close(10);
 		CHECK(Inbox.Submit(7, Message, Ticket) == EInboxResult::Closed);
+		CHECK(Inbox.RejectedSubmissions() == 3);
 		CHECK(Inbox.Claim(B, 10, Completion) == EInboxResult::Accepted && Completion.State == ECompletionState::Canceled);
 		CHECK(Inbox.Claim(A, 10, Completion) == EInboxResult::TooLate);
 		CHECK(Inbox.ReclaimOne(10, 2, Completion) && Completion.OwnedLease == Lease);

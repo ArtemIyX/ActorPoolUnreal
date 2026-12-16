@@ -126,7 +126,13 @@ namespace ActorPool::Scheduling
 			return PeekDue(Clock, Now, Out) && Remove(Out);
 		}
 
-		size_t Count() const
+		size_t CountDue(uint32_t Pool, double GameNow, double RealNow) const
+	{
+		return CountDueInHeap(Pool, Heaps[static_cast<size_t>(EClock::Game)], GameNow, 0) +
+			CountDueInHeap(Pool, Heaps[static_cast<size_t>(EClock::Real)], RealNow, 0);
+	}
+
+	size_t Count() const
 		{
 			return Entries.size() - Free.size();
 		}
@@ -143,7 +149,18 @@ namespace ActorPool::Scheduling
 			size_t Position = 0;
 		};
 
-		static bool IsClockValid(EClock Clock)
+		size_t CountDueInHeap(uint32_t Pool, const std::vector<size_t>& Heap, double Now, size_t Position) const
+	{
+		if (Position >= Heap.size() || Entries[Heap[Position]].Deadline > Now)
+		{
+			return 0;
+		}
+		const size_t Left = Position * 2 + 1;
+		return static_cast<size_t>(Entries[Heap[Position]].Ticket.Pool == Pool) +
+			CountDueInHeap(Pool, Heap, Now, Left) + CountDueInHeap(Pool, Heap, Now, Left + 1);
+	}
+
+	static bool IsClockValid(EClock Clock)
 		{
 			return Clock == EClock::Game || Clock == EClock::Real;
 		}

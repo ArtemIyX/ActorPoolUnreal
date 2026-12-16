@@ -60,7 +60,7 @@ struct ACTORPOOL_API FActorPoolStats
 	UPROPERTY(BlueprintReadOnly, Category = "Actor Pool")
 	int32 ResidentPages = 0;
 
-	UPROPERTY(BlueprintReadOnly, Category = "Actor Pool")
+	UPROPERTY(BlueprintReadOnly, Category = "Actor Pool", meta = (ToolTip = "Outstanding commands queued for this world."))
 	int32 PendingCommands = 0;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Actor Pool")
@@ -117,7 +117,7 @@ struct ACTORPOOL_API FActorPoolStats
 	UPROPERTY(BlueprintReadOnly, Category = "Actor Pool")
 	int64 ForcedRecycles = 0;
 
-	UPROPERTY(BlueprintReadOnly, Category = "Actor Pool")
+	UPROPERTY(BlueprintReadOnly, Category = "Actor Pool", meta = (ToolTip = "Rejected inbox submissions in this world."))
 	int64 DeferredQueueRejected = 0;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Actor Pool")

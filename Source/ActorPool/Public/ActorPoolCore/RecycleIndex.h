@@ -35,6 +35,11 @@ public:
 		return true;
 	}
 
+	[[nodiscard]] size_t GetAllocatedBytes() const
+	{
+		return Nodes.capacity() * sizeof(Nodes[0]) + Heap.capacity() * sizeof(Heap[0]);
+	}
+
 	[[nodiscard]] bool Contains(FLease Lease) const
 	{
 		return Lease.Generation != 0 && Lease.Slot < Nodes.size() && Nodes[Lease.Slot].Generation == Lease.Generation;

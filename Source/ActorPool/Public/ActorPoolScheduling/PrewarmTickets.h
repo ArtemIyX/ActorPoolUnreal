@@ -143,7 +143,18 @@ namespace ActorPool::Scheduling
 			ForEachPending(Pool, [&](FEntry& Entry) { Finish(Entry, EPrewarmTicketState::Failed, Error, Frame); });
 		}
 
-		void CancelPool(uint32_t Pool, uint64_t Frame)
+		void FailAboveCapacity(uint32_t Pool, uint32_t Capacity, uint8_t Error, uint64_t Frame)
+	{
+		ForEachPending(Pool, [&](FEntry& Entry)
+		{
+			if (Entry.Result.Target > Capacity)
+			{
+				Finish(Entry, EPrewarmTicketState::Failed, Error, Frame);
+			}
+		});
+	}
+
+	void CancelPool(uint32_t Pool, uint64_t Frame)
 		{
 			ForEachPending(Pool, [&](FEntry& Entry) { Finish(Entry, EPrewarmTicketState::Canceled, 0, Frame); });
 		}

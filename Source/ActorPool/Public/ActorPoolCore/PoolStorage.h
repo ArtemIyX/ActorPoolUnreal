@@ -92,6 +92,11 @@ public:
 
 	[[nodiscard]] FCounts GetCounts() const { return Counts; }
 	[[nodiscard]] FSlotIndex GetCapacity() const { return ResidentSlots; }
+	[[nodiscard]] size_t GetAllocatedBytes() const
+	{
+		return Pages.capacity() * sizeof(Pages[0]) + Pages.size() * sizeof(FPage) +
+			(Vacant.capacity() + Free.capacity() + Active.capacity()) * sizeof(FSlotIndex);
+	}
 	[[nodiscard]] FSlotIndex GetLiveLimit() const { return LiveLimit; }
 	void SetLiveLimit(FSlotIndex Limit) { LiveLimit = std::min(Limit, MaxSlots); }
 	[[nodiscard]] FSlotIndex PeekFree() const { return Free.empty() ? InvalidSlot : Free.back(); }

@@ -258,7 +258,7 @@ namespace ActorPool::Lifecycle
 			const EActorPoolStepResult Result = ResultAfter(Actor, IsCurrent, Adapter->Prepare(Actor, Context));
 			if (Result != EActorPoolStepResult::Ok)
 			{
-				return Result;
+				return Result == EActorPoolStepResult::PlacementFailed ? EActorPoolStepResult::PlacementMutated : Result;
 			}
 		}
 		const bool bPrepared = !bHasInterface || IActorPoolable::Execute_PrepareForAcquire(&Actor, Context);

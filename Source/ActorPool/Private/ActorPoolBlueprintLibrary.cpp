@@ -28,7 +28,7 @@ namespace
 		if (IsValid(Profile))
 		{
 			Definition.ActorClass = Profile->ActorClass.Get();
-			Definition.ProfileName = Profile->ProfileName.IsNone() ? Profile->GetFName() : Profile->ProfileName;
+			Definition.ProfileName = Profile->GetPoolIdentity();
 			Definition.Options = Profile->Options;
 		}
 		return Definition;
@@ -126,7 +126,7 @@ void UActorPoolBlueprintLibrary::PreloadPoolProfileAsync(const UObject* WorldCon
 				Complete(EActorPoolRegistrationError::WorldShuttingDown);
 				return;
 			}
-			if (LoadedProfile->ActorClass.ToSoftObjectPath() != Path)
+			if (!IsValid(LoadedProfile) || LoadedProfile->ActorClass.ToSoftObjectPath() != Path)
 			{
 				Complete(EActorPoolRegistrationError::InvalidConfiguration);
 				return;

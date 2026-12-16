@@ -7,7 +7,7 @@ Enable the plugin in a UE 5.7 project and add `ActorPool` to the consuming modul
 ```cpp
 #include "ActorPoolSubsystem.h"
 #include "Engine/World.h"
-#include "GameFramework/TargetPoint.h"
+#include "Engine/TargetPoint.h"
 
 void RunPoolExample(UWorld& World)
 {
@@ -41,7 +41,11 @@ void RunPoolExample(UWorld& World)
 }
 ```
 
-Cache `Registration.Id` per world for repeated acquire calls. For per-use setup before interaction, call `AcquireInitialized<T>` and return `false` from the initializer if setup fails. When a job crosses frames, capture its handle and call `Resolve(Handle)` on the game thread immediately before applying the result.
+Cache `Registration.Id` per world for repeated acquire calls. Use `Acquire<T>` for a typed borrow. For per-use setup before interaction, call `AcquireInitialized<T>` and return `false` from the initializer if setup fails. When a job crosses frames, capture its handle and call `Resolve(Handle)` on the game thread immediately before applying the result.
+
+Immediate prewarm respects the frame's spawn quota by default. A native loading-phase caller can pass `EActorPoolCreationBudget::LoadingOverride` to fill capacity in one call. World, pool, and metadata caps still apply. Use `QueuePrewarm` and `PollPrewarm` for budgeted work with an individual result.
+
+In Development, run `ActorPool.List` or `ActorPool.Validate <PoolId>` in the target world's console. CSV capture can enable the `ActorPool` category for scheduler time and overrun samples.
 
 The default exhaustion policy is `Reject`. Use `SchedulePrewarm` for gameplay-time capacity growth. Handle acquisition failures explicitly, for example by skipping a cosmetic effect or retrying under a bounded game-specific policy.
 

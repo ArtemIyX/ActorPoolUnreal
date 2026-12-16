@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <mutex>
 #include <vector>
 
@@ -61,19 +62,19 @@ namespace ActorPool::Scheduling
 			std::lock_guard Lock(Mutex);
 			if (WorldEpoch == 0 || WorldEpoch != Epoch)
 			{
-				return EInboxResult::InvalidTicket;
+				return RejectSubmission(EInboxResult::InvalidTicket);
 			}
 			if (Closed)
 			{
-				return EInboxResult::Closed;
+				return RejectSubmission(EInboxResult::Closed);
 			}
 			if (NextRequest == 0)
 			{
-				return EInboxResult::Exhausted;
+				return RejectSubmission(EInboxResult::Exhausted);
 			}
 			if (Free.empty())
 			{
-				return EInboxResult::Full;
+				return RejectSubmission(EInboxResult::Full);
 			}
 
 			const uint32_t Id = Free.back();
@@ -237,7 +238,22 @@ namespace ActorPool::Scheduling
 			return Pending;
 		}
 
+		int64_t RejectedSubmissions() const
+		{
+			std::lock_guard Lock(Mutex);
+			return Rejected;
+		}
+
 	private:
+		EInboxResult RejectSubmission(EInboxResult Reason)
+		{
+			if (Rejected < std::numeric_limits<int64_t>::max())
+			{
+				++Rejected;
+			}
+			return Reason;
+		}
+
 		enum class ECell : uint8_t { Free, Queued, CancelPending, Running, Ready };
 
 		struct FCell
@@ -291,6 +307,7 @@ namespace ActorPool::Scheduling
 		size_t Head = 0;
 		size_t Tail = 0;
 		size_t Pending = 0;
+		int64_t Rejected = 0;
 		size_t Ready = 0;
 		size_t Sweep = 0;
 		bool Closed = false;

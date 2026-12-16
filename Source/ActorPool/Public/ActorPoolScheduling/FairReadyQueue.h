@@ -8,7 +8,7 @@
 
 namespace ActorPool::Scheduling
 {
-	enum class EWork : uint8_t { Grow, Trim, Drain, Fence };
+	enum class EWork : uint8_t { Grow, Trim, Drain, Fence, Retire };
 	enum class EPriority : uint8_t { Low, Normal, High };
 
 	struct FReadyWork
@@ -105,7 +105,7 @@ namespace ActorPool::Scheduling
 
 	private:
 		static constexpr size_t None = std::numeric_limits<size_t>::max();
-		static constexpr size_t Kinds = 4;
+		static constexpr size_t Kinds = static_cast<size_t>(EWork::Retire) + 1;
 		static constexpr std::array Order{
 			EPriority::High, EPriority::Normal, EPriority::High,
 			EPriority::Low, EPriority::High, EPriority::Normal, EPriority::High
