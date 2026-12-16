@@ -150,6 +150,18 @@ Warm trim retained 143,776 estimated bytes of pool metadata. Process private com
 
 The Win64 Shipping package with the benchmark companion also built, cooked, and staged in non-unity mode. The archived executable completed the warm `ATargetPoint` case at 100% occupancy with seed 5489. It reported 512 active actors, 240 measured frames, 1,920 exchanges, four scheduled GCs, and zero live actors after trim. Shipping evidence is at `AOV/98a0917754b6415c82370d9470431224/occupancy-Shipping-target-100-5489-warm`.
 
+### Rendered occupancy
+
+The packaged Win64 Development game ran 16 additional cases on the cooked Entry map using an RTX 5080, D3D12/SM5, and a 1280×720 offscreen viewport. Each occupied actor rendered a stock movable cube with no physics or actor tick. Camera and lighting were fixed. Readbacks outside the timing window confirmed visible output. The 512-actor warm capture had 634,406 lit pixels compared with 226 in its baseline.
+
+| Metric across occupancies | Native | Warm pooled |
+| --- | ---: | ---: |
+| Exchange p95 | 0.318–0.452 ms | 0.062–0.075 ms |
+| Whole-frame interval p99 | 4.640–5.989 ms | 2.932–4.248 ms |
+| GPU busy p95 | 1.127–1.251 ms | 1.062–1.264 ms |
+
+The 3,840 measured frames included 30,720 actor exchanges and 64 scheduled full GCs. Whole-frame intervals include the GC and other frame work. GPU counters measure pipelined work in this offscreen fixture. Raw frames, logs, images, and source fingerprints are under `APRMesh/4552a0f42ac44f8bb5b5dc012e7e1daa`. Earlier NullRHI packages launched without a positional map and used OpenWorld. [Rendered occupancy summary](../Extras/ActorPoolBenchmarks/Results/Win64-Development-Rendered-Occupancy/summary.csv).
+
 ### CPU capture timing
 
 Four runs used the same cooked Win64 Development baseline in off/on/on/off order. Each process used NullRHI, the same seed and workload, and emitted 768 samples with zero completed GC events during sample intervals. The on runs recorded a CPU trace to file. Values are p95 game-thread microseconds per actor.

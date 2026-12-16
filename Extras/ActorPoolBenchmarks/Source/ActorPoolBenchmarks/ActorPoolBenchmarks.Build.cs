@@ -7,7 +7,7 @@ public class ActorPoolBenchmarks : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		CppStandard = CppStandardVersion.Cpp20;
 		PrivateDependencyModuleNames.AddRange(
-			new[] { "Core", "CoreUObject", "Engine", "ActorPool", "Json", "TraceLog" });
+			new[] { "Core", "CoreUObject", "Engine", "ActorPool", "Json", "RenderCore", "RHI", "TraceLog" });
 		if (Target.bBuildEditor)
 		{
 			PrivateDependencyModuleNames.Add("TraceServices");

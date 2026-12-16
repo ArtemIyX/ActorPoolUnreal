@@ -1,13 +1,22 @@
 #include "ActorPoolBenchmarksOccupancy.h"
 
+#include "ActorPoolBenchmarkMesh.h"
 #include "ActorPoolSubsystem.h"
+#include "Camera/CameraActor.h"
+#include "Components/LightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Dom/JsonObject.h"
+#include "DynamicRHI.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/TargetPoint.h"
 #include "Engine/TriggerBox.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMemory.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
+#include "ImageUtils.h"
 #include "Math/RandomStream.h"
 #include "Misc/App.h"
 #include "Misc/Build.h"
@@ -16,7 +25,10 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "RHIGlobals.h"
+#include "RenderTimer.h"
 #include "Serialization/JsonSerializer.h"
+#include "UnrealClient.h"
 #include "UObject/UObjectGlobals.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogActorPoolOccupancyBenchmark, Log, All);
@@ -30,6 +42,7 @@ namespace ActorPool::Benchmarks
 		constexpr int32 SampleFrames = 240;
 		constexpr int32 GcInterval = 60;
 		constexpr int32 MaxTrimFrames = 1200;
+		constexpr int32 RenderWarmupFrames = 30;
 	} // namespace
 
 	bool FOccupancyRun::StartIfRequested()
@@ -55,6 +68,11 @@ namespace ActorPool::Benchmarks
 		{
 			ActorClass = ATriggerBox::StaticClass();
 		}
+		else if (Actor == TEXT("mesh"))
+		{
+			ActorClass = AActorPoolBenchmarkMesh::StaticClass();
+			bRendered = true;
+		}
 		bWarm = Mode == TEXT("warm");
 		if (!ActorClass || (!bWarm && Mode != TEXT("native")) || OutputPath.IsEmpty()
 			|| (OccupancyPercent != 10 && OccupancyPercent != 50 && OccupancyPercent != 90 && OccupancyPercent != 100))
@@ -77,6 +95,7 @@ namespace ActorPool::Benchmarks
 	{
 		FWorldDelegates::OnWorldTickStart.Remove(WorldTick);
 		FCoreUObjectDelegates::GetPostGarbageCollect().Remove(PostGc);
+		UGameViewportClient::OnViewportRendered().Remove(ViewportRendered);
 	}
 
 	bool FOccupancyRun::Acquire(UWorld& World, UActorPoolSubsystem& Pool, int32 Slot, int32 Frame)
@@ -126,6 +145,64 @@ namespace ActorPool::Benchmarks
 			&& Pool.ValidatePool(PoolId);
 	}
 
+	bool FOccupancyRun::SetUpRenderView(UWorld& World)
+	{
+		const AActorPoolBenchmarkMesh* Defaults = GetDefault<AActorPoolBenchmarkMesh>();
+		const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Defaults->GetRootComponent());
+		APlayerController* Controller = World.GetFirstPlayerController();
+		if (GUsingNullRHI || !GDynamicRHI || !Controller || !Mesh || !Mesh->GetStaticMesh())
+		{
+			return false;
+		}
+
+		ACameraActor* Camera = World.SpawnActor<ACameraActor>(FVector(3100.0, 1500.0, 5200.0), FRotator(-90.0, -90.0, 0.0));
+		ADirectionalLight* Light = World.SpawnActor<ADirectionalLight>(FVector::ZeroVector, FRotator(-70.0, -120.0, 0.0));
+		if (!Camera || !Light)
+		{
+			return false;
+		}
+		Light->GetLightComponent()->SetMobility(EComponentMobility::Movable);
+		Light->GetLightComponent()->SetIntensity(5000.0f);
+		Controller->SetViewTarget(Camera);
+		ViewportRendered = UGameViewportClient::OnViewportRendered().AddRaw(this, &FOccupancyRun::OnViewportRendered);
+		return true;
+	}
+
+	void FOccupancyRun::OnViewportRendered(FViewport* Viewport)
+	{
+		if (bCaptureReceived || !Viewport || RenderSettleFrames <= RenderWarmupFrames
+			|| (Phase != EPhase::Setup && Phase != EPhase::RenderWarmup))
+		{
+			return;
+		}
+		bCaptureReceived = true;
+		bCaptureSucceeded = Phase == EPhase::Setup
+			? CaptureRenderView(*Viewport, TEXT("baseline.png"), BaselineLitPixels)
+			: CaptureRenderView(*Viewport, TEXT("active.png"), ActiveLitPixels);
+	}
+
+	bool FOccupancyRun::CaptureRenderView(FViewport& Viewport, const TCHAR* Filename, int32& LitPixels)
+	{
+		const FIntPoint Size = Viewport.GetSizeXY();
+		TArray<FColor> Pixels;
+		if (Size.X <= 0 || Size.Y <= 0 || !Viewport.ReadPixels(Pixels) || Pixels.Num() != Size.X * Size.Y
+			|| (RenderSize != FIntPoint::ZeroValue && RenderSize != Size))
+		{
+			return false;
+		}
+		RenderSize = Size;
+		for (FColor& Pixel : Pixels)
+		{
+			Pixel.A = 255;
+			LitPixels += Pixel.R > 24 || Pixel.G > 24 || Pixel.B > 24 ? 1 : 0;
+		}
+
+		IFileManager::Get().MakeDirectory(*OutputPath, true);
+		TArray64<uint8> Encoded;
+		FImageUtils::PNGCompressImageArray(Size.X, Size.Y, Pixels, Encoded);
+		return !Encoded.IsEmpty() && FFileHelper::SaveArrayToFile(Encoded, *FPaths::Combine(OutputPath, Filename));
+	}
+
 	void FOccupancyRun::Snapshot(const TCHAR* Stage, UActorPoolSubsystem& Pool, int32 ActiveNative)
 	{
 		CollectGarbage(RF_NoFlags, true);
@@ -150,6 +227,24 @@ namespace ActorPool::Benchmarks
 
 		if (Phase == EPhase::Setup)
 		{
+			if (bRendered)
+			{
+				if (RenderSettleFrames == 0 && !SetUpRenderView(*World))
+				{
+					Finish(TEXT("Rendered occupancy requires a live RHI, camera, light and cooked mesh"));
+					return;
+				}
+				++RenderSettleFrames;
+				if (!bCaptureReceived)
+				{
+					return;
+				}
+				if (!bCaptureSucceeded)
+				{
+					Finish(TEXT("Could not read the initial rendered viewport"));
+					return;
+				}
+			}
 			Snapshot(TEXT("baseline"), *Pool, 0);
 			if (bWarm)
 			{
@@ -182,6 +277,25 @@ namespace ActorPool::Benchmarks
 				Finish(TEXT("Occupancy setup left invalid pool state"));
 				return;
 			}
+			RenderSettleFrames = 0;
+			bCaptureReceived = false;
+			Phase = bRendered ? EPhase::RenderWarmup : EPhase::Steady;
+			return;
+		}
+
+		if (Phase == EPhase::RenderWarmup)
+		{
+			++RenderSettleFrames;
+			if (!bCaptureReceived)
+			{
+				return;
+			}
+			if (!bCaptureSucceeded || ActiveLitPixels - BaselineLitPixels < 100)
+			{
+				Finish(TEXT("Active mesh viewport did not show visible geometry"));
+				return;
+			}
+			UGameViewportClient::OnViewportRendered().Remove(ViewportRendered);
 			Phase = EPhase::Steady;
 			return;
 		}
@@ -205,6 +319,12 @@ namespace ActorPool::Benchmarks
 		{
 			Frames.Last().FrameMs = (Now - FrameStart) * 1000.0;
 			Frames.Last().Collections = GcCount - GcAtFrameStart;
+			if (bRendered)
+			{
+				Frames.Last().GameThreadMs = FPlatformTime::ToMilliseconds(GGameThreadTime);
+				Frames.Last().RenderThreadMs = FPlatformTime::ToMilliseconds(GRenderThreadTime);
+				Frames.Last().GpuMs = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+			}
 		}
 		if (Frames.Num() == SampleFrames)
 		{
@@ -281,12 +401,13 @@ namespace ActorPool::Benchmarks
 		if (!OutputPath.IsEmpty())
 		{
 			IFileManager::Get().MakeDirectory(*OutputPath, true);
-			FString FrameCsv(TEXT("frame,exchanges,exchange_wall_ms,frame_wall_ms,gc_count,forced_gc\n"));
+			FString FrameCsv(TEXT("frame,exchanges,exchange_wall_ms,frame_wall_ms,gc_count,forced_gc,engine_game_thread_ms,engine_render_thread_ms,gpu_busy_ms\n"));
 			for (int32 Index = 0; Index < Frames.Num(); ++Index)
 			{
 				const FFrame& Frame = Frames[Index];
-				FrameCsv.Appendf(TEXT("%d,%d,%.7f,%.7f,%d,%d\n"), Index, ExchangesPerFrame,
-					Frame.ExchangeMs, Frame.FrameMs, Frame.Collections, Frame.bForcedGc ? 1 : 0);
+				FrameCsv.Appendf(TEXT("%d,%d,%.7f,%.7f,%d,%d,%.7f,%.7f,%.7f\n"), Index, ExchangesPerFrame,
+					Frame.ExchangeMs, Frame.FrameMs, Frame.Collections, Frame.bForcedGc ? 1 : 0,
+					Frame.GameThreadMs, Frame.RenderThreadMs, Frame.GpuMs);
 			}
 			FString MemoryCsv(TEXT("stage,active,inactive,live,estimated_metadata_bytes,resident_bytes,private_commit_bytes\n"));
 			for (const FFootprint& Footprint : Footprints)
@@ -311,6 +432,15 @@ namespace ActorPool::Benchmarks
 			Metadata->SetNumberField(TEXT("seed"), Seed);
 			Metadata->SetNumberField(TEXT("frame_count"), Frames.Num());
 			Metadata->SetNumberField(TEXT("exchanges"), Exchanges);
+			if (bRendered)
+			{
+				Metadata->SetStringField(TEXT("rhi"), GDynamicRHI ? GDynamicRHI->GetName() : TEXT(""));
+				Metadata->SetStringField(TEXT("gpu"), GRHIAdapterName);
+				Metadata->SetNumberField(TEXT("viewport_width"), RenderSize.X);
+				Metadata->SetNumberField(TEXT("viewport_height"), RenderSize.Y);
+				Metadata->SetNumberField(TEXT("baseline_lit_pixels"), BaselineLitPixels);
+				Metadata->SetNumberField(TEXT("active_lit_pixels"), ActiveLitPixels);
+			}
 			FString Json;
 			bSuccess &= FJsonSerializer::Serialize(Metadata, TJsonWriterFactory<>::Create(&Json))
 				&& FFileHelper::SaveStringToFile(Json, *FPaths::Combine(OutputPath, TEXT("metadata.json")));

@@ -26,7 +26,7 @@ Keep distinct output directories for configurations and repeat runs. Defaults ar
 
 ## Workload and reports
 
-- Each measured group acquires or spawns all actors before releasing or destroying them. Native and warm groups use the same actor class and seeded transforms and verify actual placement. `ATargetPoint` exercises a minimal actor and `ATriggerBox` adds a primitive overlap component on the empty Entry map. Warm pools are fully loaded before timing. Native and warm order alternates by repetition.
+- Each measured group acquires or spawns all actors before releasing or destroying them. Native and warm groups use the same actor class and seeded transforms and verify actual placement. `ATargetPoint` exercises a minimal actor and `ATriggerBox` adds a primitive overlap component. Warm pools are fully loaded before timing. Native and warm order alternates by repetition.
 - Cold groups time prewarm of an empty, metadata-reserved pool using explicit loading-budget override. This counts physical actor creation and inactive setup at the pool's spawn anchor. Placement and release use the warm comparison. Cold trim completes before the next sample and is outside the operation timer.
 - `samples.csv` contains one row per measured group, with elapsed wall time on the game thread, wall interval until the next world tick, and GC events over that interval. Divide game-thread elapsed milliseconds by actors per group for amortized cost. Summarize percentiles across groups per actor class and mode, retaining raw repetitions and order.
 - `metadata.json` records success, engine and build configuration, hardware, workload controls, expected report size through actual sample count, and process resident memory before and after the matrix. An exit code of zero and `success: true` together indicate a completed run. The default matrix has 768 rows and 49,152 actor operations.
@@ -34,7 +34,7 @@ Keep distinct output directories for configurations and repeat runs. Defaults ar
 
 ## Retained Win64 reference runs
 
-UE 5.7.4 Development and Shipping packages on a Ryzen 9 9950X3D, Windows 10.0.26300, NullRHI and sound disabled. Each default 64-actor, 16-group, eight-repetition matrix produced 768 rows, with zero completed GC events during sampled frame intervals. Runs used `-notraceserver` with no trace capture or pool console diagnostic commands. The Development log recorded no trace startup. Pool counters remained enabled. These runs record elapsed timing and process-wide resident memory.
+UE 5.7.4 Development and Shipping packages on a Ryzen 9 9950X3D, Windows 10.0.26300, NullRHI and sound disabled. Each default 64-actor, 16-group, eight-repetition matrix produced 768 rows, with zero completed GC events during sampled frame intervals. Runs used `-notraceserver` with no trace capture or pool console diagnostic commands. The Development log recorded no trace startup and loaded the packaged default `/Engine/Maps/Templates/OpenWorld`. Pool counters remained enabled. These runs record elapsed timing and process-wide resident memory.
 
 The staged `ActivationPlan.cpp` used for both packages has SHA-256 `eff8a8dade803ea22dff986759feafaa1b098988a2b70038ce580a9f0b649e3a`. It includes the raw collision-mode gating fix. Values are p95 game-thread elapsed microseconds per actor from 128 group samples per cell.
 
@@ -95,7 +95,7 @@ Set `$DevelopmentExecutable` to the actual packaged binary under `ActorPoolHost/
 
 ### Win64 occupancy reference
 
-UE 5.7.4 changelist 51494982, Win64 Development, Ryzen 9 9950X3D, Windows 10.0.26300, NullRHI, Entry map, trace capture and sound off. The two-seed matrix completed 32 processes, 7,680 frames, 61,440 exchanges, and 128 scheduled full GCs. No other collections were observed during sampled frames. Reported percentiles use nearest rank across 480 frames per actor, occupancy, and mode.
+UE 5.7.4 changelist 51494982, Win64 Development, Ryzen 9 9950X3D, Windows 10.0.26300, NullRHI, packaged default `/Engine/Maps/Templates/OpenWorld`, trace capture and sound off. The two-seed matrix completed 32 processes, 7,680 frames, 61,440 exchanges, and 128 scheduled full GCs. No other collections were observed during sampled frames. Reported percentiles use nearest rank across 480 frames per actor, occupancy, and mode.
 
 | Actor | Native frame p99 across occupancies | Warm frame p99 across occupancies |
 | --- | ---: | ---: |
@@ -103,6 +103,31 @@ UE 5.7.4 changelist 51494982, Win64 Development, Ryzen 9 9950X3D, Windows 10.0.2
 | `ATriggerBox` | 3.053–4.391 ms | 1.836–2.754 ms |
 
 Warm cases held 512 live actors through the measured steady and released checkpoints. After trim, their live actor counts reached zero and the pool's metadata estimate remained 143,776 bytes. Process private commit remained above baseline on this run. [Frame percentiles](Results/Win64-Development-Occupancy/summary.csv), [per-seed footprint checkpoints](Results/Win64-Development-Occupancy/footprints.csv).
+
+## Rendered occupancy
+
+The same occupancy runner accepts `-ActorPoolOccupancyActor=mesh` for the packaged stock Engine cube. Each actor has one movable static mesh component with collision and overlaps disabled. A fixed camera and one movable directional light render the entire 512-slot grid. This workload has no actor tick, physics, replication, particles, or project assets.
+
+Package the companion using the build procedure above. Pass `/Engine/Maps/Entry` as the first game argument to select the cooked empty map explicitly. Use the same mode, occupancy, and seed matrix as the sustained occupancy run. Replace the actor choice with `mesh` and replace `-NullRHI` with `-d3d12 -RenderOffscreen -Windowed -ResX=1280 -ResY=720 -ForceRes -NoVSync` on Win64. Keep rendered output in a separate directory. Offscreen mode runs the renderer on the selected GPU without using display presentation as a timing signal.
+
+A rendered case waits 30 frames before each viewport readback and saves `baseline.png` before creating actors and `active.png` with the full active population. The run requires a live RHI, cooked cube asset, stable viewport size, and a visible change in the captured viewport. The readbacks sit outside the measured frame window. Inspect the screenshots along with `metadata.json`, which records actual GPU, RHI, resolution, and lit-pixel counts.
+
+The lifecycle and frame-wall columns use the occupancy harness's existing timers. Added game-thread, render-thread, and GPU-busy columns use the same raw engine counters as the engine unit stats. These are sampled at the next world tick. Render and GPU work can lag the game thread, so use each counter as a distribution over the run. A zero GPU value indicates an unavailable timing sample. This reference represents visible stock geometry in an offscreen packaged game. It does not measure display presentation, production assets, or rendered network play.
+
+### Win64 rendered occupancy reference
+
+UE 5.7.4 changelist 51494982, Win64 Development packaged game, Ryzen 9 9950X3D, Windows build 26300, NVIDIA GeForce RTX 5080 driver 621.47, D3D12 with feature level SM5. The game used the cooked Entry map and an actual 1280×720 offscreen viewport. Each mode used two seeds at each occupancy with 51, 256, 460, or 512 active actors.
+
+The 16 fresh processes completed 3,840 frames, 30,720 actor exchanges, and 64 scheduled full GCs. No other collections were observed during sampled frames. All 3,840 GPU samples were nonzero. The 100% warm reference image contained the full 32×16 cube grid. That capture had 634,406 lit pixels with 226 in its matching baseline. Per-cell percentiles use nearest rank over 480 frames.
+
+| Metric across occupancies | Native | Warm |
+| --- | ---: | ---: |
+| Exchange wall time p95 | 0.318–0.452 ms | 0.062–0.075 ms |
+| Whole-frame interval p50 | 1.934–2.069 ms | 1.963–2.129 ms |
+| Whole-frame interval p99 | 4.640–5.989 ms | 2.932–4.248 ms |
+| GPU busy p95 | 1.127–1.251 ms | 1.062–1.264 ms |
+
+Pooled actor exchange and sampled frame-tail intervals were lower in these cases. Median whole-frame pacing and GPU busy time were close across modes. The frame intervals include scheduled GC and normal workload beyond the timed exchange. [Rendered occupancy percentiles and capture checks](Results/Win64-Development-Rendered-Occupancy/summary.csv).
 
 ## Diagnostics allocation probe
 
