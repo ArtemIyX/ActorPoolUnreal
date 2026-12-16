@@ -232,4 +232,64 @@ bool FActorPoolQuotaShrinkTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPoolAdaptiveRetentionTest, "ActorPool.Engine.Capacity.AdaptiveRetention",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FActorPoolAdaptiveRetentionTest::RunTest(const FString& Parameters)
+{
+	UActorPoolSettings* Settings = GetMutableDefault<UActorPoolSettings>();
+	TGuardValue SpawnLimit(Settings->MaxSpawnsPerFrame, 8);
+	TGuardValue DestroyLimit(Settings->MaxDestroysPerFrame, 8);
+	TGuardValue SchedulerBudget(Settings->SchedulerBudgetMs, 1000.0);
+	FActorPoolTestWorld Fixture;
+	UActorPoolSubsystem* Service = Fixture.GetPoolSubsystem();
+	if (!TestNotNull(TEXT("World has the pool subsystem"), Service))
+	{
+		return false;
+	}
+	FActorPoolDefinition Definition = MakeDefinition();
+	Definition.Options.MinCapacity = 1;
+	Definition.Options.MaxCapacity = 5;
+	Definition.Options.TargetFree = 1;
+	Definition.Options.GrowthStep = 2;
+	Definition.Options.ShrinkStep = 4;
+	Definition.Options.ShrinkDelaySec = 0.0;
+	Definition.Options.bAdaptiveGrowth = true;
+	Definition.Options.bAdaptiveTrim = true;
+	const FActorPoolRegistrationResult Registration = Service->RegisterPool(Definition);
+	if (!TestTrue(TEXT("Register adaptive pool"), Registration.Succeeded())
+		|| !TestEqual(TEXT("Warm just one starting actor"), Service->PrewarmImmediate(Registration.Id, 1, true, EActorPoolCreationBudget::LoadingOverride), 1))
+	{
+		return false;
+	}
+	const FActorPoolAcquireResult First = Service->Acquire(Registration.Id, {});
+	if (!TestTrue(TEXT("Initial acquire uses the warm actor"), First.Succeeded()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("Acquire does not spawn the adaptive reserve inline"), Service->GetStats(Registration.Id).Live, 1);
+	Service->Tick(0.0f);
+	TestEqual(TEXT("Scheduler replenishes the free target plus the growth step"), Service->GetStats(Registration.Id).Free, 3);
+
+	const FActorPoolAcquireResult Held = Service->Acquire(Registration.Id, {});
+	if (!TestTrue(TEXT("Second lease comes from the adaptive reserve"), Held.Succeeded()))
+	{
+		return false;
+	}
+	TestEqual(TEXT("Available stock above the target does not request more growth"), Service->GetStats(Registration.Id).Free, 2);
+	TestEqual(TEXT("Release can request adaptive trimming"), Service->Release(First.Handle, EActorPoolReleaseReason::Completed), EActorPoolReleaseResult::Released);
+	Service->Tick(0.0f);
+	TestEqual(TEXT("Trim stops at the free target"), Service->GetStats(Registration.Id).Free, 1);
+	TestEqual(TEXT("Trim preserves the held lease and one reserve actor"), Service->GetStats(Registration.Id).Live, 2);
+	TestTrue(TEXT("The held actor still resolves"), Service->Resolve(Held.Handle) == Held.Actor);
+	TestNull(TEXT("Trimming does not make the returned lease valid again"), Service->Resolve(First.Handle));
+
+	TestEqual(TEXT("Release the held lease"), Service->Release(Held.Handle, EActorPoolReleaseReason::Completed), EActorPoolReleaseResult::Released);
+	Service->Tick(0.0f);
+	TestEqual(TEXT("Idle retention leaves one actor"), Service->GetStats(Registration.Id).Live, 1);
+	TestFalse(TEXT("No maintenance runs once the pool is settled"), Service->IsTickable());
+	TestTrue(TEXT("Adaptive scheduler preserved pool invariants"), Service->ValidatePool(Registration.Id));
+	return true;
+}
+
 #endif
