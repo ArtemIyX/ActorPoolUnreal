@@ -2,11 +2,11 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "ActorPoolBlueprintLibrary.h"
-#include "ActorPoolProfile.h"
-#include "ActorPoolSettings.h"
-#include "ActorPoolAutomationFixture.h"
-#include "Engine/StaticMeshActor.h"
+	#include "ActorPoolBlueprintLibrary.h"
+	#include "ActorPoolProfile.h"
+	#include "ActorPoolSettings.h"
+	#include "ActorPoolAutomationFixture.h"
+	#include "Engine/StaticMeshActor.h"
 
 using ActorPool::Tests::FActorPoolTestWorld;
 using ActorPool::Tests::MakeDefinition;
@@ -118,8 +118,7 @@ bool FActorPoolRollbackTest::RunTest(const FString& Parameters)
 	}
 	const FActorPoolId Id = Registration.Id;
 	TestEqual(TEXT("One actor is prewarmed"), Pool->PrewarmImmediate(Id, 1), 1);
-	const FActorPoolAcquireResult Failed = Pool->AcquireInitialized(Id, {}, [this, Pool, Id](AActor& Preparing)
-	{
+	const FActorPoolAcquireResult Failed = Pool->AcquireInitialized(Id, {}, [this, Pool, Id](AActor& Preparing) {
 		TestFalse(TEXT("Preparing actor has no active lease"), Pool->GetHandleForActor(Preparing).IsSet());
 		TestEqual(TEXT("Recursive acquire is rejected"), Pool->Acquire(Id, {}).Error, EActorPoolAcquireError::ReentrantOperation);
 		return false;
@@ -131,8 +130,7 @@ bool FActorPoolRollbackTest::RunTest(const FString& Parameters)
 
 	const int32 Recreated = Pool->PrewarmImmediate(Id, 1);
 	TestTrue(TEXT("One reusable actor remains for the next transaction"), Recreated == 1 || Pool->GetStats(Id).Free == 1);
-	const FActorPoolAcquireResult SelfDestroyed = Pool->AcquireInitialized(Id, {}, [this](AActor& Preparing)
-	{
+	const FActorPoolAcquireResult SelfDestroyed = Pool->AcquireInitialized(Id, {}, [this](AActor& Preparing) {
 		TestTrue(TEXT("Preparing actor can destroy itself"), Preparing.Destroy());
 		return true;
 	});
@@ -142,7 +140,6 @@ bool FActorPoolRollbackTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Storage invariants hold after self-destruction"), Pool->ValidatePool(Id));
 	return true;
 }
-
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPoolBlueprintRuntimeTest, "ActorPool.Engine.Blueprint.ClassCompatibility",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -162,22 +159,21 @@ bool FActorPoolBlueprintRuntimeTest::RunTest(const FString& Parameters)
 	Profile->Options.MaxCapacity = 1;
 
 	AActor* Actor = Context->GetWorldSettings();
-	FActorPoolBlueprintHandle Handle = FActorPoolBlueprintHandle::FromNative({1, 1, 1, 0});
+	FActorPoolBlueprintHandle Handle = FActorPoolBlueprintHandle::FromNative({ 1, 1, 1, 0 });
 	TestEqual(TEXT("Incompatible requested output class fails before lease creation"),
 		UActorPoolBlueprintLibrary::AcquirePooledActor(Context, AStaticMeshActor::StaticClass(),
-			FTransform::Identity, Actor, Handle, Profile), EActorPoolAcquireError::TypeMismatch);
+			FTransform::Identity, Actor, Handle, Profile),
+		EActorPoolAcquireError::TypeMismatch);
 	TestFalse(TEXT("Mismatch clears output lease"), Handle.ToNative().IsSet());
 	TestNull(TEXT("Mismatch clears actor output"), Actor);
 
 	const TSharedRef<TOptional<EActorPoolRegistrationError>> PreloadError =
 		MakeShared<TOptional<EActorPoolRegistrationError>>();
 	UActorPoolBlueprintLibrary::PreloadPoolProfileAsync(Context, Profile,
-		[PreloadError](EActorPoolRegistrationError Error)
-		{
+		[PreloadError](EActorPoolRegistrationError Error) {
 			PreloadError->Emplace(Error);
 		});
-	if (!TestTrue(TEXT("Resident class completes preload synchronously"), PreloadError->IsSet()) ||
-		!TestEqual(TEXT("Resident profile registration succeeds"), PreloadError->GetValue(), EActorPoolRegistrationError::None))
+	if (!TestTrue(TEXT("Resident class completes preload synchronously"), PreloadError->IsSet()) || !TestEqual(TEXT("Resident profile registration succeeds"), PreloadError->GetValue(), EActorPoolRegistrationError::None))
 	{
 		return false;
 	}
@@ -189,8 +185,9 @@ bool FActorPoolBlueprintRuntimeTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Prewarm queued capacity"), bScheduled);
 	Pool->Tick(0);
 	if (!TestEqual(TEXT("Compatible output class acquires"),
-		UActorPoolBlueprintLibrary::AcquirePooledActor(Context, ATargetPoint::StaticClass(),
-			FTransform::Identity, Actor, Handle, Profile), EActorPoolAcquireError::None))
+			UActorPoolBlueprintLibrary::AcquirePooledActor(Context, ATargetPoint::StaticClass(),
+				FTransform::Identity, Actor, Handle, Profile),
+			EActorPoolAcquireError::None))
 	{
 		return false;
 	}
@@ -201,7 +198,6 @@ bool FActorPoolBlueprintRuntimeTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("Blueprint lease stops resolving after release"), UActorPoolBlueprintLibrary::ResolvePooledActor(Context, Handle));
 	return true;
 }
-
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPoolExpiryTest, "ActorPool.Engine.Scheduling.IndexedExpiry",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -239,7 +235,7 @@ bool FActorPoolExpiryTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Reapply a short deadline"), Pool->SetLifetime(Initial.Handle, 0.02, false));
 	Pool->GetWorld()->Tick(LEVELTICK_All, 0.05f);
 	TestNull(TEXT("A due lease expires on tick"), Pool->Resolve(Initial.Handle));
-	TestEqual(TEXT("Exactly one lifetime expired"), Pool->GetStats(Registration.Id).ExpiredLeases, int64{1});
+	TestEqual(TEXT("Exactly one lifetime expired"), Pool->GetStats(Registration.Id).ExpiredLeases, int64{ 1 });
 	TestTrue(TEXT("Expired actor can be reissued"), Pool->Acquire(Registration.Id, {}).Succeeded());
 	TestFalse(TEXT("Expiry of prior generation cannot be set after reuse"), Pool->SetLifetime(Initial.Handle, 0.02, false));
 	return true;
@@ -257,8 +253,8 @@ bool FActorPoolRecycleTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	for (const EActorPoolExhaustionPolicy Policy : {EActorPoolExhaustionPolicy::RecycleOldest,
-		EActorPoolExhaustionPolicy::RecycleLowestPriority})
+	for (const EActorPoolExhaustionPolicy Policy : { EActorPoolExhaustionPolicy::RecycleOldest,
+			 EActorPoolExhaustionPolicy::RecycleLowestPriority })
 	{
 		const bool bOldest = Policy == EActorPoolExhaustionPolicy::RecycleOldest;
 		FActorPoolDefinition Definition = MakeDefinition();
@@ -330,7 +326,7 @@ bool FActorPoolBatchBudgetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Scheduler accepts prewarm after exhaustion"), Pool->SchedulePrewarm(Registration.Id, 2, false));
 	Pool->Tick(0);
 	TestEqual(TEXT("Scheduled work also respects the same frame's spawn budget"), Pool->GetStats(Registration.Id).Live, 1);
-	const FActorPoolHandle Leases[2] = {Results[0].Handle, Results[0].Handle};
+	const FActorPoolHandle Leases[2] = { Results[0].Handle, Results[0].Handle };
 	EActorPoolReleaseResult Releases[2];
 	TestTrue(TEXT("Release batch accepts duplicate input"), Pool->ReleaseBatch(Leases, EActorPoolReleaseReason::Completed, Releases));
 	TestEqual(TEXT("First release succeeds"), Releases[0], EActorPoolReleaseResult::Released);
@@ -340,5 +336,3 @@ bool FActorPoolBatchBudgetTest::RunTest(const FString& Parameters)
 }
 
 #endif
-
-

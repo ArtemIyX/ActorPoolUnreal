@@ -15,7 +15,7 @@ namespace
 	constexpr double FirstX = 1100.0;
 	constexpr double SecondX = 1200.0;
 	constexpr double ThirdX = 1300.0;
-}
+} // namespace
 
 void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 {
@@ -151,8 +151,7 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 
 	if (&ConnectionOwner == FirstController.Get() && !bFirstObserved)
 	{
-		if (Incarnation != FirstIncarnation || PreviousIncarnation != 0 ||
-			!FMath::IsNearlyEqual(PresentedX, FirstX) || !Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner))
+		if (Incarnation != FirstIncarnation || PreviousIncarnation != 0 || !FMath::IsNearlyEqual(PresentedX, FirstX) || !Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner))
 		{
 			Fail(TEXT("Initial remote presentation or owner validation mismatch"));
 			return;
@@ -185,9 +184,7 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 
 	if (&ConnectionOwner == FirstController.Get() && !bSecondObserved)
 	{
-		if (Incarnation != SecondIncarnation || PreviousIncarnation != FirstIncarnation ||
-			!FMath::IsNearlyEqual(PresentedX, SecondX) || Actor->IsCurrentPoolAction(PreviousIncarnation, ConnectionOwner) ||
-			!Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner))
+		if (Incarnation != SecondIncarnation || PreviousIncarnation != FirstIncarnation || !FMath::IsNearlyEqual(PresentedX, SecondX) || Actor->IsCurrentPoolAction(PreviousIncarnation, ConnectionOwner) || !Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner))
 		{
 			Fail(TEXT("Remote reuse convergence or stale request validation mismatch"));
 			return;
@@ -199,8 +196,7 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 
 	if (&ConnectionOwner == LateController.Get() && !bLateObserved)
 	{
-		if (Incarnation != SecondIncarnation || PreviousIncarnation != 0 ||
-			!FMath::IsNearlyEqual(PresentedX, SecondX) || Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner))
+		if (Incarnation != SecondIncarnation || PreviousIncarnation != 0 || !FMath::IsNearlyEqual(PresentedX, SecondX) || Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner))
 		{
 			Fail(TEXT("Late join convergence or non-owner action validation mismatch"));
 			return;
@@ -220,9 +216,7 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 
 	if (&ConnectionOwner == FirstController.Get() && ThirdIncarnation > 0)
 	{
-		if (Incarnation != ThirdIncarnation || PreviousIncarnation != SecondIncarnation ||
-			!FMath::IsNearlyEqual(PresentedX, ThirdX) || Actor->IsCurrentPoolAction(PreviousIncarnation, ConnectionOwner) ||
-			!Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner))
+		if (Incarnation != ThirdIncarnation || PreviousIncarnation != SecondIncarnation || !FMath::IsNearlyEqual(PresentedX, ThirdX) || Actor->IsCurrentPoolAction(PreviousIncarnation, ConnectionOwner) || !Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner))
 		{
 			Fail(TEXT("Relevancy re-entry did not reconstruct the newest incarnation"));
 			return;

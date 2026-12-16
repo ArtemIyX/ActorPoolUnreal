@@ -25,12 +25,10 @@ bool FActorPoolReplicatedState::NetSerialize(FArchive& Ar, UPackageMap*, bool& b
 
 bool FActorPoolReplicatedState::IsValidSnapshot() const
 {
-	return Incarnation >= 0 && (!bActive ||
-		(Incarnation > 0 && !InitialTransform.ContainsNaN() && InitialTransform.IsRotationNormalized()));
+	return Incarnation >= 0 && (!bActive || (Incarnation > 0 && !InitialTransform.ContainsNaN() && InitialTransform.IsRotationNormalized()));
 }
 
 bool FActorPoolReplicatedState::CanReplace(const FActorPoolReplicatedState& Current) const
 {
-	return IsValidSnapshot() && (Incarnation > Current.Incarnation ||
-		(Incarnation == Current.Incarnation && Current.bActive && !bActive));
+	return IsValidSnapshot() && (Incarnation > Current.Incarnation || (Incarnation == Current.Incarnation && Current.bActive && !bActive));
 }

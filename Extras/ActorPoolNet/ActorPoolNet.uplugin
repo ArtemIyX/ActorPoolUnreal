@@ -8,9 +8,22 @@
 	"CanContainContent": false,
 	"EnabledByDefault": false,
 	"IsExperimentalVersion": true,
-	"Plugins": [{ "Name": "ActorPool", "Enabled": true }],
+	"Plugins": [
+		{
+			"Name": "ActorPool",
+			"Enabled": true
+		}
+	],
 	"Modules": [
-		{ "Name": "ActorPoolNet", "Type": "Runtime", "LoadingPhase": "Default" },
-		{ "Name": "ActorPoolNetTests", "Type": "UncookedOnly", "LoadingPhase": "Default" }
+		{
+			"Name": "ActorPoolNet",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "ActorPoolNetTests",
+			"Type": "UncookedOnly",
+			"LoadingPhase": "Default"
+		}
 	]
 }

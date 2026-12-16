@@ -27,14 +27,14 @@ namespace
 	{
 		FExpiryQueue Queue(2);
 		FExpiryQueue Empty(0);
-		const FTicket A{1, 0, 1};
-		const FTicket B{1, 1, 2};
-		const FTicket C{1, 0, 3};
+		const FTicket A{ 1, 0, 1 };
+		const FTicket B{ 1, 1, 2 };
+		const FTicket C{ 1, 0, 3 };
 		FTicket Out;
 		CHECK(!Empty.Set(A, EClock::Game, 0));
 		CHECK(Queue.Set(A, EClock::Game, 4));
 		CHECK(Queue.Set(B, EClock::Game, 4));
-		CHECK(!Queue.Set({2, 0, 1}, EClock::Game, 1));
+		CHECK(!Queue.Set({ 2, 0, 1 }, EClock::Game, 1));
 		CHECK(Queue.PeekDue(EClock::Game, 4, Out) && Out == A);
 		CHECK(Queue.Set(A, EClock::Real, 40));
 		CHECK(Queue.Set(A, EClock::Game, 4));
@@ -54,11 +54,11 @@ namespace
 		{
 			for (uint32_t Id = 0; Id < 32; ++Id)
 			{
-				CHECK(Churn.Set({Round + 1, Id, 1}, EClock::Game, Id));
+				CHECK(Churn.Set({ Round + 1, Id, 1 }, EClock::Game, Id));
 			}
 			for (uint32_t Id = 0; Id < 32; Id += 2)
 			{
-				CHECK(Churn.Remove({Round + 1, Id, 1}));
+				CHECK(Churn.Remove({ Round + 1, Id, 1 }));
 			}
 			for (uint32_t Id = 1; Id < 32; Id += 2)
 			{
@@ -97,7 +97,7 @@ namespace
 
 	void InboxOwnership()
 	{
-		const FTicket Lease{2, 3, 5};
+		const FTicket Lease{ 2, 3, 5 };
 		FCommandInbox Inbox(7, 2);
 		FCommand Message;
 		FCommandTicket A, B, Ticket;
@@ -113,19 +113,19 @@ namespace
 		CHECK(Completion.State == ECompletionState::Canceled);
 		CHECK(Inbox.Take(3, Ticket, Message, Canceled) && Ticket == B && !Canceled);
 		CHECK(Inbox.Cancel(B) == EInboxResult::TooLate);
-		CHECK(Inbox.Complete(B, {ECompletionState::Completed, Lease, 0}, 6) == EInboxResult::Accepted);
+		CHECK(Inbox.Complete(B, { ECompletionState::Completed, Lease, 0 }, 6) == EInboxResult::Accepted);
 		CHECK(Inbox.Claim(B, 6, Completion) == EInboxResult::TooLate);
 		CHECK(Inbox.ReclaimOne(6, 2, Completion) && Completion.OwnedLease == Lease);
 		CHECK(!Inbox.ReclaimOne(6, 2, Completion));
 		CHECK(Inbox.Submit(7, Message, A) == EInboxResult::Accepted);
 		CHECK(Inbox.Take(8, Ticket, Message, Canceled) && Ticket == A && !Canceled);
-		CHECK(Inbox.Complete(A, {ECompletionState::Completed, Lease, 0}, 12) == EInboxResult::Accepted);
+		CHECK(Inbox.Complete(A, { ECompletionState::Completed, Lease, 0 }, 12) == EInboxResult::Accepted);
 		CHECK(Inbox.Claim(A, 9, Completion) == EInboxResult::Accepted && Completion.OwnedLease == Lease);
 		CHECK(Inbox.Claim(A, 9, Completion) == EInboxResult::InvalidTicket);
 		CHECK(Inbox.Submit(7, Message, A) == EInboxResult::Accepted);
 		CHECK(Inbox.Submit(7, Message, B) == EInboxResult::Accepted);
 		CHECK(Inbox.Take(11, Ticket, Message, Canceled) && Ticket == A && !Canceled);
-		CHECK(Inbox.Complete(A, {ECompletionState::Completed, Lease, 0}, 17) == EInboxResult::Accepted);
+		CHECK(Inbox.Complete(A, { ECompletionState::Completed, Lease, 0 }, 17) == EInboxResult::Accepted);
 		Inbox.Close(10);
 		CHECK(Inbox.Submit(7, Message, Ticket) == EInboxResult::Closed);
 		CHECK(Inbox.Claim(B, 10, Completion) == EInboxResult::Accepted && Completion.State == ECompletionState::Canceled);
@@ -136,7 +136,7 @@ namespace
 		CHECK(Running.Submit(7, Message, A) == EInboxResult::Accepted);
 		CHECK(Running.Take(11, Ticket, Message, Canceled) && Ticket == A && !Canceled);
 		Running.Close(10);
-		CHECK(Running.Complete(A, {ECompletionState::Completed, Lease, 0}, 17) == EInboxResult::Closed);
+		CHECK(Running.Complete(A, { ECompletionState::Completed, Lease, 0 }, 17) == EInboxResult::Closed);
 		CHECK(Running.Claim(A, 10, Completion) == EInboxResult::Accepted);
 		CHECK(Completion.State == ECompletionState::Canceled && Completion.OwnedLease.Generation == 0);
 	}
@@ -145,13 +145,12 @@ namespace
 	{
 		constexpr uint32_t Producers = 8;
 		FCommandInbox Inbox(1, Producers);
-		std::atomic<uint32_t> BeforeClose{0};
-		std::atomic<bool> RaceStart{false};
+		std::atomic<uint32_t> BeforeClose{ 0 };
+		std::atomic<bool> RaceStart{ false };
 		std::vector<std::thread> Threads;
 		for (uint32_t Id = 0; Id < Producers; ++Id)
 		{
-			Threads.emplace_back([&]()
-			{
+			Threads.emplace_back([&]() {
 				FCommandTicket Ticket;
 				FCompletion Completion;
 				CHECK(Inbox.Submit(1, {}, Ticket) == EInboxResult::Accepted);
@@ -185,7 +184,7 @@ namespace
 	}
 
 #undef CHECK
-}
+} // namespace
 
 int main()
 {

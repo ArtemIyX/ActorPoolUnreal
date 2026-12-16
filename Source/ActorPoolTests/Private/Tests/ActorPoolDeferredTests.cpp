@@ -2,13 +2,13 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "ActorPoolAutomationFixture.h"
-#include "ActorPoolScheduling/CommandInbox.h"
-#include "ActorPoolSettings.h"
-#include "Async/Async.h"
-#include "HAL/PlatformProcess.h"
-#include "HAL/PlatformTime.h"
-#include "Templates/UnrealTemplate.h"
+	#include "ActorPoolAutomationFixture.h"
+	#include "ActorPoolScheduling/CommandInbox.h"
+	#include "ActorPoolSettings.h"
+	#include "Async/Async.h"
+	#include "HAL/PlatformProcess.h"
+	#include "HAL/PlatformTime.h"
+	#include "Templates/UnrealTemplate.h"
 
 using namespace ActorPool::Scheduling;
 using ActorPool::Tests::FActorPoolTestWorld;
@@ -42,7 +42,7 @@ bool FActorPoolPrewarmTicketIntegrationTest::RunTest(const FString& Parameters)
 	const FPrewarmTicket Available = Pool->QueuePrewarm(Id, 1, EActorPoolPrewarmMode::Available);
 	const FPrewarmTicket Total = Pool->QueuePrewarm(Id, 3, EActorPoolPrewarmMode::TotalCapacity);
 	if (!TestTrue(TEXT("Both request modes produce distinct tickets"),
-		Available.IsSet() && Total.IsSet() && Available != Total))
+			Available.IsSet() && Total.IsSet() && Available != Total))
 	{
 		return false;
 	}
@@ -52,7 +52,7 @@ bool FActorPoolPrewarmTicketIntegrationTest::RunTest(const FString& Parameters)
 	FPrewarmResult Result;
 	TestEqual(TEXT("Pending result can be inspected without consuming it"),
 		Pool->PollPrewarm(Available, Result, true), EPrewarmTicketResult::Found);
-	TestEqual(TEXT("The empty pool still needs one actor"), Result.Remaining, uint32{1});
+	TestEqual(TEXT("The empty pool still needs one actor"), Result.Remaining, uint32{ 1 });
 	TestEqual(TEXT("Initial state is queued"), Result.State, EPrewarmTicketState::Queued);
 
 	Pool->Tick(0.0f);
@@ -60,7 +60,7 @@ bool FActorPoolPrewarmTicketIntegrationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("The smaller ticket remains available at completion"),
 		Pool->PollPrewarm(Available, Result, true), EPrewarmTicketResult::Found);
 	TestEqual(TEXT("The smaller ticket completed"), Result.State, EPrewarmTicketState::Completed);
-	TestEqual(TEXT("The smaller ticket observed exactly one creation"), Result.Created, uint32{1});
+	TestEqual(TEXT("The smaller ticket observed exactly one creation"), Result.Created, uint32{ 1 });
 	TestEqual(TEXT("Consumed result cannot be claimed again"),
 		Pool->PollPrewarm(Available, Result), EPrewarmTicketResult::InvalidTicket);
 
@@ -68,15 +68,15 @@ bool FActorPoolPrewarmTicketIntegrationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Partial result remains claimable"),
 		Pool->PollPrewarm(Total, Result, true), EPrewarmTicketResult::Found);
 	TestEqual(TEXT("Canceled result stays terminal"), Result.State, EPrewarmTicketState::Canceled);
-	TestEqual(TEXT("Cancel preserves already-created actors"), Result.Created, uint32{1});
-	TestEqual(TEXT("Cancel preserves remaining demand"), Result.Remaining, uint32{2});
+	TestEqual(TEXT("Cancel preserves already-created actors"), Result.Created, uint32{ 1 });
+	TestEqual(TEXT("Cancel preserves remaining demand"), Result.Remaining, uint32{ 2 });
 
 	const FPrewarmTicket AlreadyReady = Pool->QueuePrewarm(Id, 1, EActorPoolPrewarmMode::Available);
 	TestTrue(TEXT("Consuming terminal results returns storage capacity"), AlreadyReady.IsSet());
 	TestEqual(TEXT("Satisfied target completes immediately"),
 		Pool->PollPrewarm(AlreadyReady, Result, true), EPrewarmTicketResult::Found);
 	TestEqual(TEXT("Satisfied target has a terminal result"), Result.State, EPrewarmTicketState::Completed);
-	TestEqual(TEXT("Satisfied target schedules no creation"), Result.Created, uint32{0});
+	TestEqual(TEXT("Satisfied target schedules no creation"), Result.Created, uint32{ 0 });
 	TestEqual(TEXT("Canceled work leaves the existing actor usable"), Pool->GetStats(Id).Free, 1);
 	return true;
 }
@@ -103,8 +103,7 @@ bool FActorPoolDeferredInboxIntegrationTest::RunTest(const FString& Parameters)
 		FActorPoolDefinition Definition = MakeDefinition();
 		Definition.Options.NetworkMode = EActorPoolNetworkMode::ServerOnly;
 		const FActorPoolRegistrationResult Registration = Pool->RegisterPool(Definition);
-		if (!TestTrue(TEXT("Authoritative pool registered"), Registration.Succeeded()) ||
-			!TestEqual(TEXT("Prewarm a physical actor"), Pool->PrewarmImmediate(Registration.Id, 1), 1))
+		if (!TestTrue(TEXT("Authoritative pool registered"), Registration.Succeeded()) || !TestEqual(TEXT("Prewarm a physical actor"), Pool->PrewarmImmediate(Registration.Id, 1), 1))
 		{
 			return false;
 		}
@@ -116,10 +115,9 @@ bool FActorPoolDeferredInboxIntegrationTest::RunTest(const FString& Parameters)
 
 		const FActorPoolId Id = Registration.Id;
 		Command.Target.Pool = Id.Value;
-		Command.Location = {10.0, 20.0, 30.0};
+		Command.Location = { 10.0, 20.0, 30.0 };
 		FCommandTicket Ticket;
-		TFuture<EInboxResult> WorkerSubmit = Async(EAsyncExecution::Thread, [Inbox, Epoch, Command, &Ticket]
-		{
+		TFuture<EInboxResult> WorkerSubmit = Async(EAsyncExecution::Thread, [Inbox, Epoch, Command, &Ticket] {
 			return Inbox->Submit(Epoch, Command, Ticket);
 		});
 		if (!TestEqual(TEXT("Worker can enqueue value-only acquire"), WorkerSubmit.Get(), EInboxResult::Accepted))
@@ -133,13 +131,13 @@ bool FActorPoolDeferredInboxIntegrationTest::RunTest(const FString& Parameters)
 			Inbox->Claim(Ticket, FPlatformTime::Seconds(), Completion), EInboxResult::NotReady);
 		Pool->Tick(0.0f);
 		if (!TestEqual(TEXT("Game thread pump publishes acquire completion"),
-			Inbox->Claim(Ticket, FPlatformTime::Seconds(), Completion), EInboxResult::Accepted))
+				Inbox->Claim(Ticket, FPlatformTime::Seconds(), Completion), EInboxResult::Accepted))
 		{
 			return false;
 		}
 		TestEqual(TEXT("Acquire result code"), Completion.ResultCode, static_cast<uint8>(EActorPoolAcquireError::None));
 		const FTicket& Lease = Completion.OwnedLease;
-		const FActorPoolHandle Handle{Epoch, Lease.Generation, Lease.Pool, Lease.Slot};
+		const FActorPoolHandle Handle{ Epoch, Lease.Generation, Lease.Pool, Lease.Slot };
 		const AActor* Actor = Pool->Resolve(Handle);
 		if (!TestNotNull(TEXT("Claim transferred an active lease"), Actor))
 		{

@@ -6,6 +6,7 @@ public class ActorPoolNiagaraTests : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		CppStandard = CppStandardVersion.Cpp20;
-		PrivateDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "ActorPool", "ActorPoolNiagara", "Niagara" });
+		PrivateDependencyModuleNames.AddRange(
+			new[] { "Core", "CoreUObject", "Engine", "ActorPool", "ActorPoolNiagara", "Niagara" });
 	}
 }

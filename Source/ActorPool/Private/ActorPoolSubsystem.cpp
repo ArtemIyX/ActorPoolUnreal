@@ -24,106 +24,104 @@ DEFINE_LOG_CATEGORY_STATIC(LogActorPool, Log, All);
 
 namespace
 {
-using namespace ActorPool::Core;
-using ActorPool::Lifecycle::FActivationPlan;
-using namespace ActorPool::Scheduling;
+	using namespace ActorPool::Core;
+	using ActorPool::Lifecycle::FActivationPlan;
+	using namespace ActorPool::Scheduling;
 
-uint64 NextWorldEpoch = 0;
+	uint64 NextWorldEpoch = 0;
 
-struct FPoolKey
-{
-	FObjectKey Class;
-	FName Profile;
-	FName Scope;
-	FObjectKey Level;
-
-	friend bool operator==(const FPoolKey&, const FPoolKey&) = default;
-	friend uint32 GetTypeHash(const FPoolKey& Key)
+	struct FPoolKey
 	{
-		return HashCombineFast(HashCombineFast(GetTypeHash(Key.Class), GetTypeHash(Key.Profile)),
-			HashCombineFast(GetTypeHash(Key.Scope), GetTypeHash(Key.Level)));
-	}
-};
+		FObjectKey Class;
+		FName Profile;
+		FName Scope;
+		FObjectKey Level;
 
-struct FSlotLocation
-{
-	uint32 Pool;
-	FSlotIndex Slot;
-};
-
-struct FActorRecord
-{
-	TWeakObjectPtr<AActor> Actor;
-	FObjectKey Key;
-	FActivationPlan Plan;
-	FLease PreparingLease;
-	FLease QuarantinedLease;
-	double FreeSince = 0.0;
-	bool bDeferredRelease = false;
-	EActorPoolReleaseReason DeferredReason = EActorPoolReleaseReason::Completed;
-	bool bInvalidated = false;
-};
-
-struct FRegisteredPool
-{
-	FRegisteredPool(FActorPoolDefinition InDefinition, const FPoolKey& InKey, uint32 Capacity, FAdmissionBudget& Budget)
-		: Definition(MoveTemp(InDefinition)), Key(InKey), Storage(Capacity, &Budget)
-	{
-		Storage.SetLiveLimit(Definition.Options.MaxCapacity);
-		const auto& Options = Definition.Options;
-		if (Options.bAllowForcedRecycle && (Options.Exhaustion == EActorPoolExhaustionPolicy::RecycleOldest ||
-			Options.Exhaustion == EActorPoolExhaustionPolicy::RecycleLowestPriority))
+		friend bool operator==(const FPoolKey&, const FPoolKey&) = default;
+		friend uint32 GetTypeHash(const FPoolKey& Key)
 		{
-			Recycle = MakeUnique<FRecycleIndex>(Options.Exhaustion == EActorPoolExhaustionPolicy::RecycleOldest
-				? ERecycleOrder::Oldest : ERecycleOrder::LowestPriority);
+			return HashCombineFast(HashCombineFast(GetTypeHash(Key.Class), GetTypeHash(Key.Profile)),
+				HashCombineFast(GetTypeHash(Key.Scope), GetTypeHash(Key.Level)));
 		}
+	};
+
+	struct FSlotLocation
+	{
+		uint32 Pool;
+		FSlotIndex Slot;
+	};
+
+	struct FActorRecord
+	{
+		TWeakObjectPtr<AActor> Actor;
+		FObjectKey Key;
+		FActivationPlan Plan;
+		FLease PreparingLease;
+		FLease QuarantinedLease;
+		double FreeSince = 0.0;
+		bool bDeferredRelease = false;
+		EActorPoolReleaseReason DeferredReason = EActorPoolReleaseReason::Completed;
+		bool bInvalidated = false;
+	};
+
+	struct FRegisteredPool
+	{
+		FRegisteredPool(FActorPoolDefinition InDefinition, const FPoolKey& InKey, uint32 Capacity, FAdmissionBudget& Budget)
+			: Definition(MoveTemp(InDefinition)), Key(InKey), Storage(Capacity, &Budget)
+		{
+			Storage.SetLiveLimit(Definition.Options.MaxCapacity);
+			const auto& Options = Definition.Options;
+			if (Options.bAllowForcedRecycle && (Options.Exhaustion == EActorPoolExhaustionPolicy::RecycleOldest || Options.Exhaustion == EActorPoolExhaustionPolicy::RecycleLowestPriority))
+			{
+				Recycle = MakeUnique<FRecycleIndex>(Options.Exhaustion == EActorPoolExhaustionPolicy::RecycleOldest
+						? ERecycleOrder::Oldest
+						: ERecycleOrder::LowestPriority);
+			}
+		}
+
+		FActorPoolDefinition Definition;
+		FPoolKey Key;
+		FSlotStorage Storage;
+		TUniquePtr<FRecycleIndex> Recycle;
+		FRecycleIndex FreeOrder{ ERecycleOrder::Oldest };
+		TWeakObjectPtr<UActorPoolProfile> Profile;
+		TWeakObjectPtr<ULevel> Level;
+		int32 PrewarmTarget = 0;
+		int32 TrimRemaining = 0;
+		bool bExplicitTrim = false;
+		int32 NextFence = 0;
+		bool bTargetFree = true;
+		bool bHasPendingTickets = false;
+		TSharedPtr<const IActorPoolAdapter> Provider;
+		TMap<FSlotIndex, FActorRecord> Actors;
+		TArray<FSlotIndex> PendingFences;
+		FActorPoolStats Stats;
+		bool bDraining = false;
+		bool bForceDrain = false;
+	};
+
+	FLease ToNative(const FActorPoolHandle& Handle)
+	{
+		return { Handle.SlotIndex, Handle.Generation };
 	}
 
-	FActorPoolDefinition Definition;
-	FPoolKey Key;
-	FSlotStorage Storage;
-	TUniquePtr<FRecycleIndex> Recycle;
-	FRecycleIndex FreeOrder{ERecycleOrder::Oldest};
-	TWeakObjectPtr<UActorPoolProfile> Profile;
-	TWeakObjectPtr<ULevel> Level;
-	int32 PrewarmTarget = 0;
-	int32 TrimRemaining = 0;
-	bool bExplicitTrim = false;
-	int32 NextFence = 0;
-	bool bTargetFree = true;
-	bool bHasPendingTickets = false;
-	TSharedPtr<const IActorPoolAdapter> Provider;
-	TMap<FSlotIndex, FActorRecord> Actors;
-	TArray<FSlotIndex> PendingFences;
-	FActorPoolStats Stats;
-	bool bDraining = false;
-	bool bForceDrain = false;
-};
+	FActorPoolHandle MakeHandle(FActorPoolId Id, FLease Lease)
+	{
+		return { Id.WorldEpoch, Lease.Generation, Id.Value, Lease.Slot };
+	}
 
-FLease ToNative(const FActorPoolHandle& Handle)
-{
-	return {Handle.SlotIndex, Handle.Generation};
-}
-
-FActorPoolHandle MakeHandle(FActorPoolId Id, FLease Lease)
-{
-	return {Id.WorldEpoch, Lease.Generation, Id.Value, Lease.Slot};
-}
-
-FActorPoolAcquireResult FailAcquire(EActorPoolAcquireError Error)
-{
-	FActorPoolAcquireResult Result;
-	Result.Error = Error;
-	return Result;
-}
-}
+	FActorPoolAcquireResult FailAcquire(EActorPoolAcquireError Error)
+	{
+		FActorPoolAcquireResult Result;
+		Result.Error = Error;
+		return Result;
+	}
+} // namespace
 
 struct FActorPoolRegistry
 {
 	explicit FActorPoolRegistry(uint64 InEpoch, uint32 WorldLimit)
-		: Epoch(InEpoch), Budget(WorldLimit), Expiry(WorldLimit),
-		  Ready(FMath::Max(1, GetDefault<UActorPoolSettings>()->MaxPools)),
-		  Prewarm(InEpoch, FMath::Max(1, GetDefault<UActorPoolSettings>()->MaxPrewarmTickets))
+		: Epoch(InEpoch), Budget(WorldLimit), Expiry(WorldLimit), Ready(FMath::Max(1, GetDefault<UActorPoolSettings>()->MaxPools)), Prewarm(InEpoch, FMath::Max(1, GetDefault<UActorPoolSettings>()->MaxPrewarmTickets))
 	{
 		Invalidations.Reserve(WorldLimit);
 	}
@@ -136,7 +134,7 @@ struct FActorPoolRegistry
 
 	FRegisteredPool* Find(const FActorPoolHandle& Handle) const
 	{
-		return Find(FActorPoolId{Handle.WorldEpoch, Handle.PoolId});
+		return Find(FActorPoolId{ Handle.WorldEpoch, Handle.PoolId });
 	}
 
 	void BeginFrame()
@@ -158,13 +156,13 @@ struct FActorPoolRegistry
 				const FLease Lease = (*Pool)->Storage.GetActiveLease(Location.Slot);
 				if (Lease.Generation)
 				{
-					Expiry.Remove({Location.Pool, Location.Slot, Lease.Generation});
+					Expiry.Remove({ Location.Pool, Location.Slot, Lease.Generation });
 					if ((*Pool)->Recycle)
 					{
 						static_cast<void>((*Pool)->Recycle->Remove(Lease));
 					}
 				}
-				static_cast<void>((*Pool)->FreeOrder.Remove({Location.Slot, 1}));
+				static_cast<void>((*Pool)->FreeOrder.Remove({ Location.Slot, 1 }));
 				if (const FActorRecord* Record = (*Pool)->Actors.Find(Location.Slot))
 				{
 					Reverse.Remove(Record->Key);
@@ -328,42 +326,40 @@ bool UActorPoolSubsystem::UnregisterAdapter(FName Name)
 
 namespace
 {
-FPoolKey MakeKey(const FActorPoolDefinition& Definition, const UWorld& World)
-{
-	const ULevel* Level = Definition.Level ? Definition.Level : World.PersistentLevel.Get();
-	return {FObjectKey(Definition.ActorClass.Get()), Definition.ProfileName, Definition.Scope, FObjectKey(Level)};
-}
+	FPoolKey MakeKey(const FActorPoolDefinition& Definition, const UWorld& World)
+	{
+		const ULevel* Level = Definition.Level ? Definition.Level : World.PersistentLevel.Get();
+		return { FObjectKey(Definition.ActorClass.Get()), Definition.ProfileName, Definition.Scope, FObjectKey(Level) };
+	}
 
-FActorPoolRegistrationResult FailRegistration(EActorPoolRegistrationError Error)
-{
-	return {{}, Error};
-}
+	FActorPoolRegistrationResult FailRegistration(EActorPoolRegistrationError Error)
+	{
+		return { {}, Error };
+	}
 
-bool ReserveSlots(FActorPoolRegistry& Registry, FRegisteredPool& Pool, uint32 Requested)
-{
-	const uint32 Existing = Pool.Storage.GetCapacity();
-	if (Requested <= Existing)
+	bool ReserveSlots(FActorPoolRegistry& Registry, FRegisteredPool& Pool, uint32 Requested)
 	{
-		return true;
+		const uint32 Existing = Pool.Storage.GetCapacity();
+		if (Requested <= Existing)
+		{
+			return true;
+		}
+		const uint32 PoolLimit = Pool.Definition.Options.MaxCapacity;
+		const uint32 WorldLimit = FMath::Max(1, GetDefault<UActorPoolSettings>()->MaxSlots);
+		if (Requested > PoolLimit || Requested > WorldLimit)
+		{
+			return false;
+		}
+		const uint32 Rounded = FMath::Min(PoolLimit, Align(Requested, SlotsPerPage));
+		if (Registry.ResidentSlots > WorldLimit || Rounded - Existing > WorldLimit - Registry.ResidentSlots || !Pool.Storage.Reserve(Requested))
+		{
+			return false;
+		}
+		Registry.ResidentSlots += Pool.Storage.GetCapacity() - Existing;
+		Pool.PendingFences.Reserve(Pool.Storage.GetCapacity());
+		return Pool.FreeOrder.Reserve(Pool.Storage.GetCapacity()) && (!Pool.Recycle || Pool.Recycle->Reserve(Pool.Storage.GetCapacity()));
 	}
-	const uint32 PoolLimit = Pool.Definition.Options.MaxCapacity;
-	const uint32 WorldLimit = FMath::Max(1, GetDefault<UActorPoolSettings>()->MaxSlots);
-	if (Requested > PoolLimit || Requested > WorldLimit)
-	{
-		return false;
-	}
-	const uint32 Rounded = FMath::Min(PoolLimit, Align(Requested, SlotsPerPage));
-	if (Registry.ResidentSlots > WorldLimit || Rounded - Existing > WorldLimit - Registry.ResidentSlots ||
-		!Pool.Storage.Reserve(Requested))
-	{
-		return false;
-	}
-	Registry.ResidentSlots += Pool.Storage.GetCapacity() - Existing;
-	Pool.PendingFences.Reserve(Pool.Storage.GetCapacity());
-	return Pool.FreeOrder.Reserve(Pool.Storage.GetCapacity()) &&
-		(!Pool.Recycle || Pool.Recycle->Reserve(Pool.Storage.GetCapacity()));
-}
-}
+} // namespace
 
 FActorPoolRegistrationResult UActorPoolSubsystem::RegisterPool(const FActorPoolDefinition& Definition)
 {
@@ -399,10 +395,7 @@ FActorPoolRegistrationResult UActorPoolSubsystem::RegisterPool(const FActorPoolD
 	const AActor* Defaults = Class->GetDefaultObject<AActor>();
 	const bool bReplicated = Options.NetworkMode == EActorPoolNetworkMode::ReplicatedAuthoritative;
 	const auto* Provider = Registry->Providers.Find(Options.AdapterName);
-	if (Options.NetworkMode == EActorPoolNetworkMode::PredictedCosmetic ||
-		(Options.NetworkMode != EActorPoolNetworkMode::Local && GetWorld()->GetNetMode() == NM_Client) ||
-		!Defaults || Defaults->GetIsReplicated() != bReplicated ||
-		(bReplicated && (!Provider || !(*Provider)->SupportsReplicatedLifetime(*Class))))
+	if (Options.NetworkMode == EActorPoolNetworkMode::PredictedCosmetic || (Options.NetworkMode != EActorPoolNetworkMode::Local && GetWorld()->GetNetMode() == NM_Client) || !Defaults || Defaults->GetIsReplicated() != bReplicated || (bReplicated && (!Provider || !(*Provider)->SupportsReplicatedLifetime(*Class))))
 	{
 		return FailRegistration(EError::UnsupportedMode);
 	}
@@ -410,10 +403,10 @@ FActorPoolRegistrationResult UActorPoolSubsystem::RegisterPool(const FActorPoolD
 	const FPoolKey Key = MakeKey(Definition, *GetWorld());
 	if (const uint32* Existing = Registry->Keys.Find(Key))
 	{
-		const FActorPoolId ExistingId{Registry->Epoch, *Existing};
+		const FActorPoolId ExistingId{ Registry->Epoch, *Existing };
 		const FRegisteredPool* Pool = Registry->Find(ExistingId);
 		return Pool && !Pool->bDraining && Pool->Definition.Options == Options
-			? FActorPoolRegistrationResult{ExistingId, EError::None}
+			? FActorPoolRegistrationResult{ ExistingId, EError::None }
 			: FailRegistration(EError::ConfigurationConflict);
 	}
 
@@ -443,12 +436,12 @@ FActorPoolRegistrationResult UActorPoolSubsystem::RegisterPool(const FActorPoolD
 	Registry->Keys.Add(Key, Id);
 	Registry->Pools.Add(Id, MoveTemp(Pool));
 	RetainedConfigurationObjects.AddUnique(Class);
-	const FActorPoolId ResultId{Registry->Epoch, Id};
+	const FActorPoolId ResultId{ Registry->Epoch, Id };
 	if (Options.PrewarmCount > 0)
 	{
 		static_cast<void>(SchedulePrewarm(ResultId, Options.PrewarmCount));
 	}
-	return {ResultId, EError::None};
+	return { ResultId, EError::None };
 }
 
 FActorPoolRegistrationResult UActorPoolSubsystem::RegisterPool(const UActorPoolProfile& Profile)
@@ -460,7 +453,8 @@ FActorPoolRegistrationResult UActorPoolSubsystem::RegisterPool(const UActorPoolP
 	if (!Profile.ActorClass.Get())
 	{
 		return FailRegistration(Profile.ActorClass.IsNull()
-			? EActorPoolRegistrationError::InvalidClass : EActorPoolRegistrationError::ConfigPending);
+				? EActorPoolRegistrationError::InvalidClass
+				: EActorPoolRegistrationError::ConfigPending);
 	}
 	FActorPoolDefinition Definition;
 	Definition.ActorClass = Profile.ActorClass.Get();
@@ -487,7 +481,7 @@ FActorPoolId UActorPoolSubsystem::FindPool(const FActorPoolDefinition& Definitio
 		return {};
 	}
 	const uint32* Id = Registry->Keys.Find(MakeKey(Definition, *GetWorld()));
-	return Id ? FActorPoolId{Registry->Epoch, *Id} : FActorPoolId{};
+	return Id ? FActorPoolId{ Registry->Epoch, *Id } : FActorPoolId{};
 }
 
 bool UActorPoolSubsystem::ReserveMetadata(FActorPoolId Id, int32 Count)
@@ -524,7 +518,7 @@ FActorPoolHandle UActorPoolSubsystem::GetHandleForActor(const AActor& Actor) con
 	{
 		return {};
 	}
-	const FActorPoolId Id{Registry->Epoch, Location->Pool};
+	const FActorPoolId Id{ Registry->Epoch, Location->Pool };
 	const FRegisteredPool* Pool = Registry->Find(Id);
 	const FLease Lease = Pool ? Pool->Storage.GetActiveLease(Location->Slot) : FLease{};
 	return Lease.Generation != 0 ? MakeHandle(Id, Lease) : FActorPoolHandle{};
@@ -555,8 +549,7 @@ EActorPoolAcquireError UActorPoolSubsystem::CreateFreeActor(FActorPoolId Id)
 		return EError::BudgetExhausted;
 	}
 	const FCounts Counts = Pool->Storage.GetCounts();
-	if (Counts.GetAdmissionUsed() >= Pool->Storage.GetLiveLimit() || Registry->Budget.GetUsed() >= Registry->Budget.GetLimit() ||
-		(Counts.Vacant == 0 && !ReserveSlots(*Registry, *Pool, Pool->Storage.GetCapacity() + 1)))
+	if (Counts.GetAdmissionUsed() >= Pool->Storage.GetLiveLimit() || Registry->Budget.GetUsed() >= Registry->Budget.GetLimit() || (Counts.Vacant == 0 && !ReserveSlots(*Registry, *Pool, Pool->Storage.GetCapacity() + 1)))
 	{
 		return EError::CapacityExhausted;
 	}
@@ -579,7 +572,7 @@ EActorPoolAcquireError UActorPoolSubsystem::CreateFreeActor(FActorPoolId Id)
 	FActorRecord& Record = Pool->Actors.Add(Slot);
 	Record.Actor = Actor;
 	Record.Key = FObjectKey(Actor);
-	Registry->Reverse.Add(Record.Key, {Id.Value, Slot});
+	Registry->Reverse.Add(Record.Key, { Id.Value, Slot });
 	Actor->OnEndPlay.AddDynamic(this, &ThisClass::OnTrackedActorEndPlay);
 	++Pool->Stats.CreatedActors;
 	const auto IsCurrent = [&] { return !Registry->bClosing && !Record.bInvalidated && Record.Actor.IsValid(); };
@@ -587,11 +580,7 @@ EActorPoolAcquireError UActorPoolSubsystem::CreateFreeActor(FActorPoolId Id)
 	FActorPoolBlueprintContext BootContext;
 	BootContext.ReleaseReason = EActorPoolReleaseReason::Invalidated;
 	const bool bReplicating = Options.NetworkMode == EActorPoolNetworkMode::ReplicatedAuthoritative;
-	const bool bReusable = Actor->GetIsReplicated() == bReplicating &&
-		Record.Plan.Build(*Actor, Options.Lifecycle, Options.bAllowDynamicComponents, Pool->Provider) == EActorPoolStepResult::Ok &&
-		IsCurrent() && Record.Plan.Created(*Actor, IsCurrent) == EActorPoolStepResult::Ok &&
-		Record.Plan.Quiesce(*Actor, BootContext, IsCurrent) == EActorPoolStepResult::Ok &&
-		Record.Plan.Reset(*Actor, BootContext, IsCurrent) == EActorPoolStepResult::Ok && IsCurrent();
+	const bool bReusable = Actor->GetIsReplicated() == bReplicating && Record.Plan.Build(*Actor, Options.Lifecycle, Options.bAllowDynamicComponents, Pool->Provider) == EActorPoolStepResult::Ok && IsCurrent() && Record.Plan.Created(*Actor, IsCurrent) == EActorPoolStepResult::Ok && Record.Plan.Quiesce(*Actor, BootContext, IsCurrent) == EActorPoolStepResult::Ok && Record.Plan.Reset(*Actor, BootContext, IsCurrent) == EActorPoolStepResult::Ok && IsCurrent();
 	static_cast<void>(Pool->Storage.FinishCreate(Slot, true, bReusable));
 	Pool->Stats.PeakLive = FMath::Max(Pool->Stats.PeakLive, static_cast<int32>(Pool->Storage.GetCounts().GetLive()));
 	if (!bReusable)
@@ -600,7 +589,7 @@ EActorPoolAcquireError UActorPoolSubsystem::CreateFreeActor(FActorPoolId Id)
 		return EError::ResetFailed;
 	}
 	Record.FreeSince = FPlatformTime::Seconds();
-	static_cast<void>(Pool->FreeOrder.Insert({Slot, 1}, 0));
+	static_cast<void>(Pool->FreeOrder.Insert({ Slot, 1 }, 0));
 	return EError::None;
 }
 
@@ -613,12 +602,12 @@ void UActorPoolSubsystem::RetireActor(FActorPoolId Id, uint32 Slot, EActorPoolRe
 	{
 		return;
 	}
-	static_cast<void>(Pool->FreeOrder.Remove({Slot, 1}));
+	static_cast<void>(Pool->FreeOrder.Remove({ Slot, 1 }));
 	const FLease ActiveLease = Pool->Storage.GetActiveLease(Slot);
 	static_cast<void>(Pool->Storage.Retire(Slot));
 	if (ActiveLease.Generation)
 	{
-		Registry->Expiry.Remove({Id.Value, Slot, ActiveLease.Generation});
+		Registry->Expiry.Remove({ Id.Value, Slot, ActiveLease.Generation });
 		Registry->LeaseWork.Clear(GetWorld()->GetTimerManager(), MakeHandle(Id, ActiveLease));
 		if (Pool->Recycle)
 		{
@@ -674,20 +663,19 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 	{
 		return FailAcquire(Pool ? EError::PoolRetiring : EError::InvalidPool);
 	}
-	const auto Fail = [Pool](EError Error)
-	{
+	const auto Fail = [Pool](EError Error) {
 		++Pool->Stats.Misses;
 		switch (Error)
 		{
-		case EError::CapacityExhausted:
-			++Pool->Stats.ExhaustionFailures;
-			break;
-		case EError::BudgetExhausted:
-			++Pool->Stats.BudgetFailures;
-			break;
-		default:
-			++Pool->Stats.OtherAcquireFailures;
-			break;
+			case EError::CapacityExhausted:
+				++Pool->Stats.ExhaustionFailures;
+				break;
+			case EError::BudgetExhausted:
+				++Pool->Stats.BudgetFailures;
+				break;
+			default:
+				++Pool->Stats.OtherAcquireFailures;
+				break;
 		}
 		return FailAcquire(Error);
 	};
@@ -696,24 +684,23 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 	{
 		return Fail(EError::TypeMismatch);
 	}
-	const auto IsWorldActor = [World = GetWorld()](AActor* Actor)
-	{
+	const auto IsWorldActor = [World = GetWorld()](AActor* Actor) {
 		return !Actor || (IsValid(Actor) && !Actor->IsActorBeingDestroyed() && Actor->GetWorld() == World);
 	};
-	if (!Params.Transform.IsValid() || !IsWorldActor(Params.Owner) || !IsWorldActor(Params.Instigator) ||
-		!FMath::IsFinite(Params.LifetimeSeconds) ||
-		(Params.LifetimeSeconds < 0 && Params.LifetimeSeconds != FActorPoolAcquireParams::UseProfileLifetime))
+	if (!Params.Transform.IsValid() || !IsWorldActor(Params.Owner) || !IsWorldActor(Params.Instigator) || !FMath::IsFinite(Params.LifetimeSeconds) || (Params.LifetimeSeconds < 0 && Params.LifetimeSeconds != FActorPoolAcquireParams::UseProfileLifetime))
 	{
 		return Fail(EError::InvalidParameters);
 	}
 
 	TGuardValue Mutation(Registry->bMutating, true);
-	ON_SCOPE_EXIT { Registry->FlushInvalidations(); };
+	ON_SCOPE_EXIT
+	{
+		Registry->FlushInvalidations();
+	};
 	const auto& Options = Pool->Definition.Options;
 	bool bCold = false;
 	bool bRecycled = false;
-	if (Pool->Storage.PeekFree() == InvalidSlot && Options.Exhaustion == EActorPoolExhaustionPolicy::Expand &&
-		Options.bAllowSynchronousGrowth)
+	if (Pool->Storage.PeekFree() == InvalidSlot && Options.Exhaustion == EActorPoolExhaustionPolicy::Expand && Options.bAllowSynchronousGrowth)
 	{
 		const EError Error = CreateFreeActor(Id);
 		if (Error != EError::None)
@@ -747,7 +734,7 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 		return Fail(Begin == EResult::GenerationExhausted ? EError::GenerationExhausted : EError::CapacityExhausted);
 	}
 
-	static_cast<void>(Pool->FreeOrder.Remove({Lease.Slot, 1}));
+	static_cast<void>(Pool->FreeOrder.Remove({ Lease.Slot, 1 }));
 	FActorRecord* Record = Pool->Actors.Find(Lease.Slot);
 	AActor* Actor = Record && !Record->bInvalidated ? Record->Actor.Get() : nullptr;
 	if (!Actor || Actor->IsActorBeingDestroyed())
@@ -755,7 +742,7 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 		static_cast<void>(Pool->Storage.AbortAcquire(Lease, false));
 		if (Record && !Record->bInvalidated)
 		{
-			Registry->Invalidations.Add({Id.Value, Lease.Slot});
+			Registry->Invalidations.Add({ Id.Value, Lease.Slot });
 		}
 		return Fail(EError::ActorInvalidated);
 	}
@@ -769,8 +756,7 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 	Context.Owner = Params.Owner;
 	Context.Instigator = Params.Instigator;
 	const auto IsCurrent = [&] { return !Registry->bClosing && !Record->bInvalidated && Record->Actor.IsValid(); };
-	const auto RetireFailed = [&](EError Error)
-	{
+	const auto RetireFailed = [&](EError Error) {
 		RetireActor(Id, Lease.Slot, EActorPoolReleaseReason::Invalidated);
 		return Fail(Error);
 	};
@@ -780,12 +766,11 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 		if (Prepared == EActorPoolStepResult::PlacementFailed && IsCurrent())
 		{
 			static_cast<void>(Pool->Storage.AbortAcquire(Lease, true));
-			static_cast<void>(Pool->FreeOrder.Insert({Lease.Slot, 1}, 0));
+			static_cast<void>(Pool->FreeOrder.Insert({ Lease.Slot, 1 }, 0));
 			Record->PreparingLease = {};
 			return Fail(EError::PlacementFailed);
 		}
-		return RetireFailed(!IsCurrent() ? EError::ActorInvalidated :
-			(Prepared == EActorPoolStepResult::PlacementMutated ? EError::PlacementFailed : EError::ResetFailed));
+		return RetireFailed(!IsCurrent() ? EError::ActorInvalidated : (Prepared == EActorPoolStepResult::PlacementMutated ? EError::PlacementFailed : EError::ResetFailed));
 	}
 	if ((!Record->bDeferredRelease && !InitializeActor(*Actor)) || !IsCurrent())
 	{
@@ -801,8 +786,7 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 		ReleaseInternal(Handle, Record->DeferredReason);
 		return Fail(EError::ActorInvalidated);
 	}
-	if (Record->Plan.Enable(*Actor, Context, IsCurrent) != EActorPoolStepResult::Ok ||
-		Record->Plan.Acquired(*Actor, Context, IsCurrent) != EActorPoolStepResult::Ok || Resolve(Handle) != Actor)
+	if (Record->Plan.Enable(*Actor, Context, IsCurrent) != EActorPoolStepResult::Ok || Record->Plan.Acquired(*Actor, Context, IsCurrent) != EActorPoolStepResult::Ok || Resolve(Handle) != Actor)
 	{
 		return RetireFailed(EError::ActorInvalidated);
 	}
@@ -817,7 +801,7 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 	{
 		const bool bRealTime = Options.Clock == EActorPoolClock::RealTime;
 		const double Now = bRealTime ? FPlatformTime::Seconds() : GetWorld()->GetTimeSeconds();
-		if (!Registry->Expiry.Set({Id.Value, Lease.Slot, Lease.Generation}, bRealTime ? EClock::Real : EClock::Game, Now + Lifetime))
+		if (!Registry->Expiry.Set({ Id.Value, Lease.Slot, Lease.Generation }, bRealTime ? EClock::Real : EClock::Game, Now + Lifetime))
 		{
 			return RetireFailed(EError::BudgetExhausted);
 		}
@@ -846,7 +830,7 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 		++Pool->Stats.WarmAcquisitions;
 	}
 	Pool->Stats.PeakActive = FMath::Max(Pool->Stats.PeakActive, static_cast<int32>(Pool->Storage.GetCounts().Active));
-	return {Handle, Actor, EError::None};
+	return { Handle, Actor, EError::None };
 }
 
 EActorPoolReleaseResult UActorPoolSubsystem::Release(const FActorPoolHandle& Handle, EActorPoolReleaseReason Reason)
@@ -865,7 +849,10 @@ EActorPoolReleaseResult UActorPoolSubsystem::Release(const FActorPoolHandle& Han
 		return ERelease::ReentrantOperation;
 	}
 	TGuardValue Mutation(Registry->bMutating, true);
-	ON_SCOPE_EXIT { Registry->FlushInvalidations(); };
+	ON_SCOPE_EXIT
+	{
+		Registry->FlushInvalidations();
+	};
 	return ReleaseInternal(Handle, Reason);
 }
 
@@ -890,28 +877,28 @@ EActorPoolReleaseResult UActorPoolSubsystem::ReleaseInternal(const FActorPoolHan
 	const FLease Lease = ToNative(Handle);
 	switch (Pool->Storage.BeginRelease(Lease))
 	{
-	case EResult::Ok:
-		break;
-	case EResult::StaleGeneration:
-		++Pool->Stats.RejectedReleases;
-		++Pool->Stats.StaleReleases;
-		return ERelease::StaleGeneration;
-	case EResult::InvalidState:
-		++Pool->Stats.RejectedReleases;
-		return ERelease::NotActive;
-	default:
-		++Pool->Stats.RejectedReleases;
-		return ERelease::InvalidHandle;
+		case EResult::Ok:
+			break;
+		case EResult::StaleGeneration:
+			++Pool->Stats.RejectedReleases;
+			++Pool->Stats.StaleReleases;
+			return ERelease::StaleGeneration;
+		case EResult::InvalidState:
+			++Pool->Stats.RejectedReleases;
+			return ERelease::NotActive;
+		default:
+			++Pool->Stats.RejectedReleases;
+			return ERelease::InvalidHandle;
 	}
 
-	Registry->Expiry.Remove({Handle.PoolId, Lease.Slot, Lease.Generation});
+	Registry->Expiry.Remove({ Handle.PoolId, Lease.Slot, Lease.Generation });
 	Registry->LeaseWork.Clear(GetWorld()->GetTimerManager(), Handle);
 	if (Pool->Recycle)
 	{
 		static_cast<void>(Pool->Recycle->Remove(Lease));
 	}
-	const FActorPoolId Id{Handle.WorldEpoch, Handle.PoolId};
-	static_cast<void>(Pool->FreeOrder.Remove({Lease.Slot, 1}));
+	const FActorPoolId Id{ Handle.WorldEpoch, Handle.PoolId };
+	static_cast<void>(Pool->FreeOrder.Remove({ Lease.Slot, 1 }));
 	FActorRecord* Record = Pool->Actors.Find(Lease.Slot);
 	AActor* Actor = Record && !Record->bInvalidated ? Record->Actor.Get() : nullptr;
 	if (!Actor || Actor->IsActorBeingDestroyed())
@@ -919,7 +906,7 @@ EActorPoolReleaseResult UActorPoolSubsystem::ReleaseInternal(const FActorPoolHan
 		static_cast<void>(Pool->Storage.FinishRelease(Lease, ESlotState::Retiring));
 		if (Record && !Record->bInvalidated)
 		{
-			Registry->Invalidations.Add({Handle.PoolId, Lease.Slot});
+			Registry->Invalidations.Add({ Handle.PoolId, Lease.Slot });
 		}
 		return ERelease::ActorInvalidated;
 	}
@@ -932,7 +919,8 @@ EActorPoolReleaseResult UActorPoolSubsystem::ReleaseInternal(const FActorPoolHan
 	Context.ReleaseReason = Reason;
 	const EActorPoolStepResult Quiesced = Record->Plan.Quiesce(*Actor, Context, IsCurrent);
 	const EActorPoolStepResult Reset = Quiesced == EActorPoolStepResult::Ok
-		? Record->Plan.Reset(*Actor, Context, IsCurrent) : Quiesced;
+		? Record->Plan.Reset(*Actor, Context, IsCurrent)
+		: Quiesced;
 	if (!IsCurrent())
 	{
 		return ERelease::ActorInvalidated;
@@ -960,7 +948,7 @@ EActorPoolReleaseResult UActorPoolSubsystem::ReleaseInternal(const FActorPoolHan
 	}
 	static_cast<void>(Pool->Storage.FinishRelease(Lease, ESlotState::Free));
 	Record->FreeSince = FPlatformTime::Seconds();
-	static_cast<void>(Pool->FreeOrder.Insert({Lease.Slot, 1}, 0));
+	static_cast<void>(Pool->FreeOrder.Insert({ Lease.Slot, 1 }, 0));
 	++Pool->Stats.ReleaseSuccesses;
 	if (Pool->Definition.Options.bAdaptiveTrim && !Pool->bExplicitTrim)
 	{
@@ -1020,7 +1008,7 @@ bool UActorPoolSubsystem::SetLifetime(const FActorPoolHandle& Handle, double Dur
 	{
 		return false;
 	}
-	const FTicket Ticket{Handle.PoolId, Handle.SlotIndex, Handle.Generation};
+	const FTicket Ticket{ Handle.PoolId, Handle.SlotIndex, Handle.Generation };
 	if (Duration == 0)
 	{
 		Registry->Expiry.Remove(Ticket);
@@ -1071,8 +1059,7 @@ int32 UActorPoolSubsystem::PrewarmImmediate(FActorPoolId Id, int32 Target, bool 
 	while (Created < Target)
 	{
 		const FCounts Counts = Pool->Storage.GetCounts();
-		if ((bTargetFree ? Counts.Free : Counts.GetLive()) >= static_cast<uint32>(Target) ||
-			CreateFreeActor(Id) != EActorPoolAcquireError::None)
+		if ((bTargetFree ? Counts.Free : Counts.GetLive()) >= static_cast<uint32>(Target) || CreateFreeActor(Id) != EActorPoolAcquireError::None)
 		{
 			break;
 		}
@@ -1098,8 +1085,7 @@ bool UActorPoolSubsystem::SchedulePrewarm(FActorPoolId Id, int32 Target, bool bT
 FPrewarmTicket UActorPoolSubsystem::QueuePrewarm(FActorPoolId Id, int32 Target, EActorPoolPrewarmMode Mode)
 {
 	FRegisteredPool* Pool = IsInGameThread() && Registry && !Registry->bMutating ? Registry->Find(Id) : nullptr;
-	if (!Pool || Pool->bDraining || Target <= 0 || Target > Pool->Definition.Options.MaxCapacity ||
-		Mode > EActorPoolPrewarmMode::TotalCapacity)
+	if (!Pool || Pool->bDraining || Target <= 0 || Target > Pool->Definition.Options.MaxCapacity || Mode > EActorPoolPrewarmMode::TotalCapacity)
 	{
 		return {};
 	}
@@ -1124,8 +1110,7 @@ EPrewarmTicketResult UActorPoolSubsystem::PollPrewarm(FPrewarmTicket Ticket, FPr
 
 bool UActorPoolSubsystem::CancelPrewarm(FPrewarmTicket Ticket)
 {
-	return IsInGameThread() && Registry && !Registry->bMutating && !Registry->bClosing &&
-		Registry->Prewarm.Cancel(Ticket, GFrameCounter);
+	return IsInGameThread() && Registry && !Registry->bMutating && !Registry->bClosing && Registry->Prewarm.Cancel(Ticket, GFrameCounter);
 }
 
 bool UActorPoolSubsystem::TrimIdle(FActorPoolId Id, int32 Count)
@@ -1200,7 +1185,7 @@ TArray<FActorPoolId> UActorPoolSubsystem::EnumeratePools() const
 		Result.Reserve(Registry->Pools.Num());
 		for (const auto& Entry : Registry->Pools)
 		{
-			Result.Add({Registry->Epoch, Entry.Key});
+			Result.Add({ Registry->Epoch, Entry.Key });
 		}
 	}
 	return Result;
@@ -1250,7 +1235,7 @@ void UActorPoolSubsystem::PumpDeferredCommands(double Now, int32 Quota)
 		if (Inbox->ReclaimOne(Now, 8, Reclaimed) && Reclaimed.OwnedLease.Generation)
 		{
 			const FTicket& Lease = Reclaimed.OwnedLease;
-			static_cast<void>(Release({Epoch, Lease.Generation, Lease.Pool, Lease.Slot}, EActorPoolReleaseReason::Expired));
+			static_cast<void>(Release({ Epoch, Lease.Generation, Lease.Pool, Lease.Slot }, EActorPoolReleaseReason::Expired));
 		}
 		FCommandTicket Ticket;
 		FCommand Command;
@@ -1273,37 +1258,34 @@ void UActorPoolSubsystem::PumpDeferredCommands(double Now, int32 Quota)
 			Params.Transform = FTransform(FQuat(Q[0], Q[1], Q[2], Q[3]), FVector(P[0], P[1], P[2]), FVector(S[0], S[1], S[2]));
 			Params.LifetimeSeconds = Command.Lifetime;
 			Params.RecyclePriority = Command.Priority;
-			const FActorPoolAcquireResult Result = Acquire({Epoch, Command.Target.Pool}, Params);
+			const FActorPoolAcquireResult Result = Acquire({ Epoch, Command.Target.Pool }, Params);
 			Completion.ResultCode = static_cast<uint8>(Result.Error);
 			if (Result.Succeeded())
 			{
-				Completion.OwnedLease = {Result.Handle.PoolId, Result.Handle.SlotIndex, Result.Handle.Generation};
+				Completion.OwnedLease = { Result.Handle.PoolId, Result.Handle.SlotIndex, Result.Handle.Generation };
 			}
 		}
 		else if (Command.Kind == ECommandKind::Release)
 		{
 			const auto& Lease = Command.Target;
-			Completion.ResultCode = static_cast<uint8>(Release({Epoch, Lease.Generation, Lease.Pool, Lease.Slot},
+			Completion.ResultCode = static_cast<uint8>(Release({ Epoch, Lease.Generation, Lease.Pool, Lease.Slot },
 				EActorPoolReleaseReason::Completed));
 		}
 		else
 		{
 			Completion.ResultCode = static_cast<uint8>(EActorPoolAcquireError::InvalidParameters);
 		}
-		if (Inbox->Complete(Ticket, Completion, FPlatformTime::Seconds() + Timeout) != EInboxResult::Accepted &&
-			Completion.OwnedLease.Generation)
+		if (Inbox->Complete(Ticket, Completion, FPlatformTime::Seconds() + Timeout) != EInboxResult::Accepted && Completion.OwnedLease.Generation)
 		{
 			const FTicket& Lease = Completion.OwnedLease;
-			static_cast<void>(Release({Epoch, Lease.Generation, Lease.Pool, Lease.Slot}, EActorPoolReleaseReason::Invalidated));
+			static_cast<void>(Release({ Epoch, Lease.Generation, Lease.Pool, Lease.Slot }, EActorPoolReleaseReason::Invalidated));
 		}
 	}
 }
 
 bool UActorPoolSubsystem::IsTickable() const
 {
-	return Registry && Registry->bWorldReady && !Registry->bClosing &&
-		(Registry->Ready.Count() > 0 || Registry->Expiry.Count() > 0 || (Registry->Inbox && Registry->Inbox->HasWork())) &&
-		Super::IsTickable();
+	return Registry && Registry->bWorldReady && !Registry->bClosing && (Registry->Ready.Count() > 0 || Registry->Expiry.Count() > 0 || (Registry->Inbox && Registry->Inbox->HasWork())) && Super::IsTickable();
 }
 
 void UActorPoolSubsystem::Tick(float DeltaTime)
@@ -1332,17 +1314,16 @@ void UActorPoolSubsystem::Tick(float DeltaTime)
 		Registry->NextExpiryClock = Preferred == EClock::Game ? EClock::Real : EClock::Game;
 		const EClock Other = Preferred == EClock::Game ? EClock::Real : EClock::Game;
 		const auto NowFor = [&](EClock Clock) { return Clock == EClock::Game ? GameNow : Started; };
-		if (!Registry->Expiry.PopDue(Preferred, NowFor(Preferred), Ticket) &&
-			!Registry->Expiry.PopDue(Other, NowFor(Other), Ticket))
+		if (!Registry->Expiry.PopDue(Preferred, NowFor(Preferred), Ticket) && !Registry->Expiry.PopDue(Other, NowFor(Other), Ticket))
 		{
 			break;
 		}
-		const FActorPoolId Id{Registry->Epoch, Ticket.Pool};
+		const FActorPoolId Id{ Registry->Epoch, Ticket.Pool };
 		FRegisteredPool* Pool = Registry->Find(Id);
-		if (Pool && Pool->Storage.Resolve({Ticket.Slot, Ticket.Generation}))
+		if (Pool && Pool->Storage.Resolve({ Ticket.Slot, Ticket.Generation }))
 		{
 			++Pool->Stats.ExpiredLeases;
-			ReleaseInternal(MakeHandle(Id, {Ticket.Slot, Ticket.Generation}), EActorPoolReleaseReason::Expired);
+			ReleaseInternal(MakeHandle(Id, { Ticket.Slot, Ticket.Generation }), EActorPoolReleaseReason::Expired);
 		}
 		Registry->FlushInvalidations();
 	}
@@ -1351,12 +1332,11 @@ void UActorPoolSubsystem::Tick(float DeltaTime)
 	size_t Remaining = Registry->Ready.Count() + FMath::Max(1, Settings.MaxSpawnsPerFrame) + FMath::Max(1, Settings.MaxDestroysPerFrame);
 	size_t Blocked = 0;
 	FReadyWork Work;
-	while (Remaining > 0 && Blocked < Registry->Ready.Count() && !Registry->bClosing &&
-		FPlatformTime::Seconds() - Started < BudgetSeconds && Registry->Ready.Pop(Work))
+	while (Remaining > 0 && Blocked < Registry->Ready.Count() && !Registry->bClosing && FPlatformTime::Seconds() - Started < BudgetSeconds && Registry->Ready.Pop(Work))
 	{
 		--Remaining;
 		const int32 OperationsBefore = Registry->CreatesThisFrame + Registry->DestroysThisFrame;
-		const FActorPoolId Id{Registry->Epoch, Work.Pool};
+		const FActorPoolId Id{ Registry->Epoch, Work.Pool };
 		FRegisteredPool* Pool = Registry->Find(Id);
 		bool bComplete = !Pool;
 		bool bRemove = false;
@@ -1366,108 +1346,103 @@ void UActorPoolSubsystem::Tick(float DeltaTime)
 			const int32 DestroyLimit = FMath::Max(1, Settings.MaxDestroysPerFrame);
 			switch (Work.Kind)
 			{
-			case EWork::Grow:
-			{
-				const auto UpdateDemand = [&](const FCounts& Current, bool bCreated)
+				case EWork::Grow:
 				{
-					const uint32 LegacyCount = Pool->bTargetFree ? Current.Free : Current.GetLive();
-					if (LegacyCount >= static_cast<uint32>(Pool->PrewarmTarget))
-					{
-						Pool->PrewarmTarget = 0;
-					}
-					if (Pool->bHasPendingTickets)
-					{
-						Registry->Prewarm.Observe(Id.Value, Current.Free, Current.GetLive(), bCreated, GFrameCounter);
-						Pool->bHasPendingTickets = Registry->Prewarm.GetDemand(Id.Value).HasPending();
-					}
-					return Pool->PrewarmTarget > 0 || Pool->bHasPendingTickets;
-				};
-				bComplete = Pool->bDraining || !UpdateDemand(Counts, false);
-				if (!bComplete)
-				{
-					const EActorPoolAcquireError Result = CreateFreeActor(Id);
-					if (Result == EActorPoolAcquireError::None)
-					{
-						bComplete = !UpdateDemand(Pool->Storage.GetCounts(), true);
-					}
-					else if (Result == EActorPoolAcquireError::SpawnFailed || Result == EActorPoolAcquireError::ResetFailed ||
-						Result == EActorPoolAcquireError::InvalidWorld)
-					{
-						Registry->Prewarm.FailPool(Id.Value, static_cast<uint8>(Result), GFrameCounter);
-						Pool->bHasPendingTickets = false;
-						Pool->PrewarmTarget = 0;
-						bComplete = true;
-					}
-				}
-				break;
-			}
-			case EWork::Trim:
-			{
-				const auto& Options = Pool->Definition.Options;
-				const FSlotIndex Slot = Pool->FreeOrder.Peek().Slot;
-				bComplete = Pool->bDraining || Pool->TrimRemaining <= 0 || Slot == InvalidSlot ||
-					Counts.GetLive() <= static_cast<uint32>(Options.MinCapacity) ||
-					(!Pool->bExplicitTrim && Counts.Free <= static_cast<uint32>(Options.TargetFree));
-				if (!bComplete && Registry->DestroysThisFrame < DestroyLimit)
-				{
-					const FActorRecord* Record = Pool->Actors.Find(Slot);
-					if (Record && Started - Record->FreeSince >= Options.ShrinkDelaySec)
-					{
-						RetireActor(Id, Slot, EActorPoolReleaseReason::Trimmed);
-						bComplete = --Pool->TrimRemaining == 0;
-					}
-				}
-				if (bComplete)
-				{
-					Pool->bExplicitTrim = false;
-					Pool->TrimRemaining = 0;
-				}
-				break;
-			}
-			case EWork::Drain:
-				if (Registry->DestroysThisFrame < DestroyLimit)
-				{
-					if (const FSlotIndex Free = Pool->Storage.PeekFree(); Free != InvalidSlot)
-					{
-						RetireActor(Id, Free, EActorPoolReleaseReason::Drained);
-					}
-					else if (Pool->bForceDrain && Counts.Active > 0)
-					{
-						const FLease Lease = Pool->Storage.GetActiveLease(Pool->Storage.GetActiveSlots().back());
-						ReleaseInternal(MakeHandle(Id, Lease), EActorPoolReleaseReason::Forced);
-					}
-				}
-				break;
-			case EWork::Fence:
-				if (!Pool->PendingFences.IsEmpty())
-				{
-					Pool->NextFence %= Pool->PendingFences.Num();
-					const FSlotIndex Slot = Pool->PendingFences[Pool->NextFence];
-					FActorRecord* Record = Pool->Actors.Find(Slot);
-					AActor* Actor = Record && !Record->bInvalidated ? Record->Actor.Get() : nullptr;
-					if (Actor && (!Pool->bDraining || Registry->DestroysThisFrame < DestroyLimit) &&
-						Record->Plan.IsFenceComplete(*Actor) && !Record->bInvalidated && !Registry->bClosing)
-					{
-						static_cast<void>(Pool->Storage.FinishQuarantine(Record->QuarantinedLease, !Pool->bDraining));
-						Record->QuarantinedLease = {};
-						Pool->PendingFences.RemoveAtSwap(Pool->NextFence, 1, EAllowShrinking::No);
-						Record->FreeSince = Started;
-						if (Pool->bDraining)
+					const auto UpdateDemand = [&](const FCounts& Current, bool bCreated) {
+						const uint32 LegacyCount = Pool->bTargetFree ? Current.Free : Current.GetLive();
+						if (LegacyCount >= static_cast<uint32>(Pool->PrewarmTarget))
 						{
-							RetireActor(Id, Slot, EActorPoolReleaseReason::Drained);
+							Pool->PrewarmTarget = 0;
+						}
+						if (Pool->bHasPendingTickets)
+						{
+							Registry->Prewarm.Observe(Id.Value, Current.Free, Current.GetLive(), bCreated, GFrameCounter);
+							Pool->bHasPendingTickets = Registry->Prewarm.GetDemand(Id.Value).HasPending();
+						}
+						return Pool->PrewarmTarget > 0 || Pool->bHasPendingTickets;
+					};
+					bComplete = Pool->bDraining || !UpdateDemand(Counts, false);
+					if (!bComplete)
+					{
+						const EActorPoolAcquireError Result = CreateFreeActor(Id);
+						if (Result == EActorPoolAcquireError::None)
+						{
+							bComplete = !UpdateDemand(Pool->Storage.GetCounts(), true);
+						}
+						else if (Result == EActorPoolAcquireError::SpawnFailed || Result == EActorPoolAcquireError::ResetFailed || Result == EActorPoolAcquireError::InvalidWorld)
+						{
+							Registry->Prewarm.FailPool(Id.Value, static_cast<uint8>(Result), GFrameCounter);
+							Pool->bHasPendingTickets = false;
+							Pool->PrewarmTarget = 0;
+							bComplete = true;
+						}
+					}
+					break;
+				}
+				case EWork::Trim:
+				{
+					const auto& Options = Pool->Definition.Options;
+					const FSlotIndex Slot = Pool->FreeOrder.Peek().Slot;
+					bComplete = Pool->bDraining || Pool->TrimRemaining <= 0 || Slot == InvalidSlot || Counts.GetLive() <= static_cast<uint32>(Options.MinCapacity) || (!Pool->bExplicitTrim && Counts.Free <= static_cast<uint32>(Options.TargetFree));
+					if (!bComplete && Registry->DestroysThisFrame < DestroyLimit)
+					{
+						const FActorRecord* Record = Pool->Actors.Find(Slot);
+						if (Record && Started - Record->FreeSince >= Options.ShrinkDelaySec)
+						{
+							RetireActor(Id, Slot, EActorPoolReleaseReason::Trimmed);
+							bComplete = --Pool->TrimRemaining == 0;
+						}
+					}
+					if (bComplete)
+					{
+						Pool->bExplicitTrim = false;
+						Pool->TrimRemaining = 0;
+					}
+					break;
+				}
+				case EWork::Drain:
+					if (Registry->DestroysThisFrame < DestroyLimit)
+					{
+						if (const FSlotIndex Free = Pool->Storage.PeekFree(); Free != InvalidSlot)
+						{
+							RetireActor(Id, Free, EActorPoolReleaseReason::Drained);
+						}
+						else if (Pool->bForceDrain && Counts.Active > 0)
+						{
+							const FLease Lease = Pool->Storage.GetActiveLease(Pool->Storage.GetActiveSlots().back());
+							ReleaseInternal(MakeHandle(Id, Lease), EActorPoolReleaseReason::Forced);
+						}
+					}
+					break;
+				case EWork::Fence:
+					if (!Pool->PendingFences.IsEmpty())
+					{
+						Pool->NextFence %= Pool->PendingFences.Num();
+						const FSlotIndex Slot = Pool->PendingFences[Pool->NextFence];
+						FActorRecord* Record = Pool->Actors.Find(Slot);
+						AActor* Actor = Record && !Record->bInvalidated ? Record->Actor.Get() : nullptr;
+						if (Actor && (!Pool->bDraining || Registry->DestroysThisFrame < DestroyLimit) && Record->Plan.IsFenceComplete(*Actor) && !Record->bInvalidated && !Registry->bClosing)
+						{
+							static_cast<void>(Pool->Storage.FinishQuarantine(Record->QuarantinedLease, !Pool->bDraining));
+							Record->QuarantinedLease = {};
+							Pool->PendingFences.RemoveAtSwap(Pool->NextFence, 1, EAllowShrinking::No);
+							Record->FreeSince = Started;
+							if (Pool->bDraining)
+							{
+								RetireActor(Id, Slot, EActorPoolReleaseReason::Drained);
+							}
+							else
+							{
+								static_cast<void>(Pool->FreeOrder.Insert({ Slot, 1 }, 0));
+							}
 						}
 						else
 						{
-							static_cast<void>(Pool->FreeOrder.Insert({Slot, 1}, 0));
+							++Pool->NextFence;
 						}
 					}
-					else
-					{
-						++Pool->NextFence;
-					}
-				}
-				bComplete = Pool->PendingFences.IsEmpty();
-				break;
+					bComplete = Pool->PendingFences.IsEmpty();
+					break;
 			}
 
 			Registry->FlushInvalidations();
@@ -1522,7 +1497,7 @@ void UActorPoolSubsystem::OnTrackedActorEndPlay(AActor* Actor, EEndPlayReason::T
 		const FLease Lease = (*Pool)->Storage.GetActiveLease(Location.Slot);
 		if (Lease.Generation)
 		{
-			Registry->LeaseWork.Clear(GetWorld()->GetTimerManager(), MakeHandle({Registry->Epoch, Location.Pool}, Lease));
+			Registry->LeaseWork.Clear(GetWorld()->GetTimerManager(), MakeHandle({ Registry->Epoch, Location.Pool }, Lease));
 		}
 		if ((*Pool)->Storage.GetState(Location.Slot) != ESlotState::Retiring)
 		{

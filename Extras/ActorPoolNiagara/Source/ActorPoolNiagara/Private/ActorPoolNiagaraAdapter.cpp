@@ -93,7 +93,7 @@ namespace
 			return FindEffect(Actor) == Effect ? EActorPoolStepResult::Ok : EActorPoolStepResult::Invalidated;
 		}
 	};
-}
+} // namespace
 
 namespace ActorPoolNiagara
 {
@@ -112,4 +112,4 @@ namespace ActorPoolNiagara
 	{
 		return Subsystem.UnregisterAdapter(GetAdapterName());
 	}
-}
+} // namespace ActorPoolNiagara

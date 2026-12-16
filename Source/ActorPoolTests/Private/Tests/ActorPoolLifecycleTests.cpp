@@ -2,15 +2,15 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "ActorPoolAdapter.h"
-#include "ActorPoolLeaseWork.h"
-#include "ActorPoolSubsystem.h"
-#include "Components/ShapeComponent.h"
-#include "Engine/Engine.h"
-#include "Engine/TriggerBox.h"
-#include "Engine/World.h"
-#include "GameFramework/WorldSettings.h"
-#include "TimerManager.h"
+	#include "ActorPoolAdapter.h"
+	#include "ActorPoolLeaseWork.h"
+	#include "ActorPoolSubsystem.h"
+	#include "Components/ShapeComponent.h"
+	#include "Engine/Engine.h"
+	#include "Engine/TriggerBox.h"
+	#include "Engine/World.h"
+	#include "GameFramework/WorldSettings.h"
+	#include "TimerManager.h"
 
 namespace
 {
@@ -80,7 +80,7 @@ namespace
 			return Actor.Destroy() ? EActorPoolStepResult::Ok : EActorPoolStepResult::Failed;
 		}
 	};
-}
+} // namespace
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPoolComponentStateTest, "ActorPool.Engine.Lifecycle.ComponentBaseline",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -100,8 +100,7 @@ bool FActorPoolComponentStateTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	const FActorPoolAcquireResult First = Service->AcquireInitialized(Registration.Id, {}, [this](AActor& Actor)
-	{
+	const FActorPoolAcquireResult First = Service->AcquireInitialized(Registration.Id, {}, [this](AActor& Actor) {
 		const ATriggerBox* Trigger = CastChecked<ATriggerBox>(&Actor);
 		TestTrue(TEXT("Prepare keeps actor hidden"), Actor.IsHidden());
 		TestFalse(TEXT("Prepare keeps actor collision gated"), Actor.GetActorEnableCollision());

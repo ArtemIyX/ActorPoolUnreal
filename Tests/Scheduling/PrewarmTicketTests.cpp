@@ -89,9 +89,9 @@ namespace
 
 		FPrewarmResult Result;
 		Result.Target = 77;
-		CHECK(Tickets.Poll({10, Old.Sequence, Old.Index}, Result) == EPrewarmTicketResult::WrongWorld);
+		CHECK(Tickets.Poll({ 10, Old.Sequence, Old.Index }, Result) == EPrewarmTicketResult::WrongWorld);
 		CHECK(Result.Target == 77);
-		CHECK(Tickets.Poll({9, Old.Sequence, Old.Index + 5}, Result) == EPrewarmTicketResult::InvalidTicket);
+		CHECK(Tickets.Poll({ 9, Old.Sequence, Old.Index + 5 }, Result) == EPrewarmTicketResult::InvalidTicket);
 		CHECK(Result.Target == 77);
 
 		Tickets.Observe(1, 1, 1, false, 1);
@@ -109,7 +109,7 @@ namespace
 		CHECK(Result.State == EPrewarmTicketState::Canceled && Result.ElapsedFrames == 6);
 		CHECK(Tickets.Poll(Next, Result) == EPrewarmTicketResult::InvalidTicket);
 	}
-}
+} // namespace
 
 int main()
 {

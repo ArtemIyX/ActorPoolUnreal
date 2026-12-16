@@ -2,15 +2,15 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "ActorPoolInspector.h"
-#include "ActorPoolProfile.h"
-#include "ActorPoolProfileValidator.h"
-#include "ActorPoolSubsystem.h"
-#include "AssetRegistry/AssetData.h"
-#include "Engine/TriggerBox.h"
-#include "Misc/DataValidation.h"
-#include "Engine/Engine.h"
-#include "Engine/World.h"
+	#include "ActorPoolInspector.h"
+	#include "ActorPoolProfile.h"
+	#include "ActorPoolProfileValidator.h"
+	#include "ActorPoolSubsystem.h"
+	#include "AssetRegistry/AssetData.h"
+	#include "Engine/TriggerBox.h"
+	#include "Misc/DataValidation.h"
+	#include "Engine/Engine.h"
+	#include "Engine/World.h"
 
 namespace ActorPool::Editor
 {
@@ -42,7 +42,7 @@ namespace ActorPool::Editor
 
 			UWorld* World = nullptr;
 		};
-	}
+	} // namespace
 
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPoolInspectorWorldTest, "ActorPool.Editor.Inspector.WorldIsolation",
 		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -59,10 +59,8 @@ namespace ActorPool::Editor
 		}
 
 		const TArray<TSharedPtr<FPieInstance>> Worlds = GetPieInstances();
-		const auto Find = [&Worlds](UWorld* World)
-		{
-			const TSharedPtr<FPieInstance>* Item = Worlds.FindByPredicate([World](const TSharedPtr<FPieInstance>& Choice)
-			{
+		const auto Find = [&Worlds](UWorld* World) {
+			const TSharedPtr<FPieInstance>* Item = Worlds.FindByPredicate([World](const TSharedPtr<FPieInstance>& Choice) {
 				return Choice->World.Get() == World;
 			});
 			return Item ? *Item : TSharedPtr<FPieInstance>();
@@ -101,10 +99,9 @@ namespace ActorPool::Editor
 		Row->Snapshot.ProfileName = TEXT("Profile,\"Quoted\"");
 		Row->Snapshot.Active = 2;
 		Row->Snapshot.MaxCapacity = 8;
-		const TArray<TSharedPtr<FPoolRow>> Rows{Row};
+		const TArray<TSharedPtr<FPoolRow>> Rows{ Row };
 		const FString Csv = BuildSnapshotCsv(Rows);
-		TestTrue(TEXT("CSV includes identifiers and reports counts"), Csv.Contains(TEXT("world_epoch,pool_id,class,profile"))
-			&& Csv.Contains(TEXT("5,7,\"TestActor\",\"Profile,\"\"Quoted\"\"\"")));
+		TestTrue(TEXT("CSV includes identifiers and reports counts"), Csv.Contains(TEXT("world_epoch,pool_id,class,profile")) && Csv.Contains(TEXT("5,7,\"TestActor\",\"Profile,\"\"Quoted\"\"\"")));
 		TestTrue(TEXT("CSV includes the active and configured capacity snapshot"), Csv.Contains(TEXT("\",2,0,0,0,8,")));
 		return true;
 	}
@@ -136,6 +133,6 @@ namespace ActorPool::Editor
 			EDataValidationResult::Invalid);
 		return true;
 	}
-}
+} // namespace ActorPool::Editor
 
 #endif

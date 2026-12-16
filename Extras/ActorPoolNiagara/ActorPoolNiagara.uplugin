@@ -9,11 +9,25 @@
 	"EnabledByDefault": false,
 	"IsExperimentalVersion": true,
 	"Plugins": [
-		{ "Name": "ActorPool", "Enabled": true },
-		{ "Name": "Niagara", "Enabled": true }
+		{
+			"Name": "ActorPool",
+			"Enabled": true
+		},
+		{
+			"Name": "Niagara",
+			"Enabled": true
+		}
 	],
 	"Modules": [
-		{ "Name": "ActorPoolNiagara", "Type": "Runtime", "LoadingPhase": "Default" },
-		{ "Name": "ActorPoolNiagaraTests", "Type": "UncookedOnly", "LoadingPhase": "Default" }
+		{
+			"Name": "ActorPoolNiagara",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "ActorPoolNiagaraTests",
+			"Type": "UncookedOnly",
+			"LoadingPhase": "Default"
+		}
 	]
 }

@@ -16,8 +16,7 @@ bool FActorPoolBlueprintHandleContractTest::RunTest(const FString& Parameters)
 	const FActorPoolBlueprintHandle Empty;
 	TestFalse(TEXT("Default Blueprint token has no lease"), Empty.ToNative().IsSet());
 
-	const FActorPoolHandle Expected
-	{
+	const FActorPoolHandle Expected{
 		std::numeric_limits<uint64>::max(),
 		std::numeric_limits<uint64>::max() - 1,
 		std::numeric_limits<uint32>::max(),
@@ -70,7 +69,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPoolBlueprintBadContextTest, "ActorPool.U
 
 bool FActorPoolBlueprintBadContextTest::RunTest(const FString& Parameters)
 {
-	FActorPoolBlueprintHandle Token = FActorPoolBlueprintHandle::FromNative({1, 1, 1, 0});
+	FActorPoolBlueprintHandle Token = FActorPoolBlueprintHandle::FromNative({ 1, 1, 1, 0 });
 	AActor* Actor = nullptr;
 	const EActorPoolAcquireError Result = UActorPoolBlueprintLibrary::AcquirePooledActor(
 		nullptr, nullptr, FTransform::Identity, Actor, Token);
@@ -86,8 +85,7 @@ bool FActorPoolBlueprintBadContextTest::RunTest(const FString& Parameters)
 	int32 CompletionCount = 0;
 	EActorPoolRegistrationError LoadError = EActorPoolRegistrationError::None;
 	UActorPoolBlueprintLibrary::PreloadPoolProfileAsync(nullptr, nullptr,
-		[&CompletionCount, &LoadError](EActorPoolRegistrationError Error)
-		{
+		[&CompletionCount, &LoadError](EActorPoolRegistrationError Error) {
 			++CompletionCount;
 			LoadError = Error;
 		});

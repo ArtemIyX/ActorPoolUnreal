@@ -11,8 +11,7 @@ namespace ActorPool::Net
 	public:
 		bool Supports(const AActor& Actor) const override
 		{
-			return SupportsReplicatedLifetime(*Actor.GetClass()) && Actor.GetIsReplicated() &&
-				!Actor.IsReplicatingMovement() && !Actor.GetAttachParentActor();
+			return SupportsReplicatedLifetime(*Actor.GetClass()) && Actor.GetIsReplicated() && !Actor.IsReplicatingMovement() && !Actor.GetAttachParentActor();
 		}
 
 		bool SupportsReplicatedLifetime(const UClass& Class) const override
@@ -24,21 +23,24 @@ namespace ActorPool::Net
 		{
 			auto* PooledActor = Cast<APooledReplicatedActor>(&Actor);
 			return PooledActor && PooledActor->BeginPreparingPoolPayload()
-				? EActorPoolStepResult::Ok : EActorPoolStepResult::Failed;
+				? EActorPoolStepResult::Ok
+				: EActorPoolStepResult::Failed;
 		}
 
 		EActorPoolStepResult Enable(AActor& Actor, const FActorPoolBlueprintContext&) const override
 		{
 			auto* PooledActor = Cast<APooledReplicatedActor>(&Actor);
 			return PooledActor && PooledActor->PublishPreparedPoolActivation()
-				? EActorPoolStepResult::Ok : EActorPoolStepResult::Failed;
+				? EActorPoolStepResult::Ok
+				: EActorPoolStepResult::Failed;
 		}
 
 		EActorPoolStepResult Quiesce(AActor& Actor, const FActorPoolBlueprintContext&) const override
 		{
 			auto* PooledActor = Cast<APooledReplicatedActor>(&Actor);
 			return PooledActor && PooledActor->PublishPoolRelease()
-				? EActorPoolStepResult::Ok : EActorPoolStepResult::Failed;
+				? EActorPoolStepResult::Ok
+				: EActorPoolStepResult::Failed;
 		}
 
 		void Retire(AActor& Actor, const FActorPoolBlueprintContext& Context) const override
@@ -62,4 +64,4 @@ namespace ActorPool::Net
 	{
 		return Subsystem.UnregisterAdapter(GetAwakeAdapterName());
 	}
-}
+} // namespace ActorPool::Net

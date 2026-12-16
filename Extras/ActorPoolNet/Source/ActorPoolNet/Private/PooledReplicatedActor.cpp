@@ -26,14 +26,12 @@ void APooledReplicatedActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 
 bool APooledReplicatedActor::CanChangePoolLifetime() const
 {
-	return IsInGameThread() && HasAuthority() && GetWorld() && GetNetMode() != NM_Client &&
-		GetIsReplicated() && !IsActorBeingDestroyed() && !bEndingPoolPresentation;
+	return IsInGameThread() && HasAuthority() && GetWorld() && GetNetMode() != NM_Client && GetIsReplicated() && !IsActorBeingDestroyed() && !bEndingPoolPresentation;
 }
 
 bool APooledReplicatedActor::CanPublishPoolActivation() const
 {
-	return CanChangePoolLifetime() && !PoolLifetime.bActive && NetDormancy == DORM_Awake &&
-		PoolLifetime.Incarnation < TNumericLimits<int64>::Max() && !IsReplicatingMovement() && !GetAttachParentActor();
+	return CanChangePoolLifetime() && !PoolLifetime.bActive && NetDormancy == DORM_Awake && PoolLifetime.Incarnation < TNumericLimits<int64>::Max() && !IsReplicatingMovement() && !GetAttachParentActor();
 }
 
 bool APooledReplicatedActor::BeginPreparingPoolPayload()
@@ -104,8 +102,7 @@ bool APooledReplicatedActor::PublishPoolRelease()
 
 bool APooledReplicatedActor::IsCurrentPoolAction(int64 Incarnation, const APlayerController& Requester)
 {
-	if (!CanChangePoolLifetime() || !PoolLifetime.bActive || Incarnation != PoolLifetime.Incarnation ||
-		Requester.GetWorld() != GetWorld())
+	if (!CanChangePoolLifetime() || !PoolLifetime.bActive || Incarnation != PoolLifetime.Incarnation || Requester.GetWorld() != GetWorld())
 	{
 		return false;
 	}
@@ -126,8 +123,7 @@ int64 APooledReplicatedActor::GetPoolIncarnation() const
 
 bool APooledReplicatedActor::IsCurrentPoolPresentation(int64 Incarnation) const
 {
-	return !HasAuthority() && !bEndingPoolPresentation && Incarnation > 0 &&
-		PresentedIncarnation == Incarnation && LatestReceived.bActive && LatestReceived.Incarnation == Incarnation;
+	return !HasAuthority() && !bEndingPoolPresentation && Incarnation > 0 && PresentedIncarnation == Incarnation && LatestReceived.bActive && LatestReceived.Incarnation == Incarnation;
 }
 
 void APooledReplicatedActor::PostNetInit()
@@ -173,8 +169,7 @@ void APooledReplicatedActor::OnRep_PoolLifetime()
 
 void APooledReplicatedActor::RetryPoolPresentation()
 {
-	if (!IsInGameThread() || HasAuthority() || bEndingPoolPresentation || bUpdatingPoolPresentation ||
-		!HasActorBegunPlay() || IsActorBeingDestroyed())
+	if (!IsInGameThread() || HasAuthority() || bEndingPoolPresentation || bUpdatingPoolPresentation || !HasActorBegunPlay() || IsActorBeingDestroyed())
 	{
 		return;
 	}
@@ -186,14 +181,12 @@ void APooledReplicatedActor::RetryPoolPresentation()
 		QuiescePoolPresentation();
 	}
 
-	if (!IsValid(this) || IsActorBeingDestroyed() || bEndingPoolPresentation || !Snapshot.bActive ||
-		PresentedIncarnation != 0 || !CanPresentPoolLifetime(Snapshot))
+	if (!IsValid(this) || IsActorBeingDestroyed() || bEndingPoolPresentation || !Snapshot.bActive || PresentedIncarnation != 0 || !CanPresentPoolLifetime(Snapshot))
 	{
 		return;
 	}
 
-	if (!IsValid(this) || IsActorBeingDestroyed() || bEndingPoolPresentation ||
-		LatestReceived.Incarnation != Snapshot.Incarnation || !LatestReceived.bActive)
+	if (!IsValid(this) || IsActorBeingDestroyed() || bEndingPoolPresentation || LatestReceived.Incarnation != Snapshot.Incarnation || !LatestReceived.bActive)
 	{
 		return;
 	}
@@ -201,8 +194,7 @@ void APooledReplicatedActor::RetryPoolPresentation()
 	{
 		return;
 	}
-	if (!IsValid(this) || IsActorBeingDestroyed() || bEndingPoolPresentation ||
-		LatestReceived.Incarnation != Snapshot.Incarnation || !LatestReceived.bActive)
+	if (!IsValid(this) || IsActorBeingDestroyed() || bEndingPoolPresentation || LatestReceived.Incarnation != Snapshot.Incarnation || !LatestReceived.bActive)
 	{
 		return;
 	}

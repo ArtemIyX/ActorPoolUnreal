@@ -19,10 +19,7 @@ namespace ActorPool::Editor
 			{
 				return;
 			}
-			FGlobalTabmanager::Get()->RegisterNomadTabSpawner(TabId, FOnSpawnTab::CreateRaw(this, &FActorPoolEditorModule::SpawnTab))
-				.SetDisplayName(LOCTEXT("TabName", "Actor Pool Inspector"))
-				.SetTooltipText(LOCTEXT("TabTooltip", "Inspect and manage pools in a selected Play In Editor world"))
-				.SetGroup(WorkspaceMenu::GetMenuStructure().GetDeveloperToolsMiscCategory());
+			FGlobalTabmanager::Get()->RegisterNomadTabSpawner(TabId, FOnSpawnTab::CreateRaw(this, &FActorPoolEditorModule::SpawnTab)).SetDisplayName(LOCTEXT("TabName", "Actor Pool Inspector")).SetTooltipText(LOCTEXT("TabTooltip", "Inspect and manage pools in a selected Play In Editor world")).SetGroup(WorkspaceMenu::GetMenuStructure().GetDeveloperToolsMiscCategory());
 			bRegistered = true;
 		}
 
@@ -44,9 +41,7 @@ namespace ActorPool::Editor
 		TSharedRef<SDockTab> SpawnTab(const FSpawnTabArgs&)
 		{
 			TSharedRef<SDockTab> Tab = SNew(SDockTab).TabRole(NomadTab)
-			[
-				SNew(SActorPoolInspector)
-			];
+										   [SNew(SActorPoolInspector)];
 			InspectorTab = Tab;
 			return Tab;
 		}
@@ -55,7 +50,7 @@ namespace ActorPool::Editor
 		TWeakPtr<SDockTab> InspectorTab;
 		bool bRegistered = false;
 	};
-}
+} // namespace ActorPool::Editor
 
 IMPLEMENT_MODULE(ActorPool::Editor::FActorPoolEditorModule, ActorPoolEditor)
 

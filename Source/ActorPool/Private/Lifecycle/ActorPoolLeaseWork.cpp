@@ -28,16 +28,14 @@ FTimerHandle FActorPoolLeaseWork::SetTimer(UActorPoolSubsystem& Service, const F
 	}
 
 	const TWeakObjectPtr<UActorPoolSubsystem> WeakService(&Service);
-	Timers.SetTimer(Timer, [WeakService, Lease, Callback = MoveTemp(Callback)]()
-	{
+	Timers.SetTimer(Timer, [WeakService, Lease, Callback = MoveTemp(Callback)]() {
 		if (const UActorPoolSubsystem* CurrentService = WeakService.Get())
 		{
 			if (AActor* Actor = CurrentService->Resolve(Lease))
 			{
 				Callback(*Actor);
 			}
-		}
-	}, TimeSeconds, bLoop);
+		} }, TimeSeconds, bLoop);
 
 	if (Timer.IsValid())
 	{

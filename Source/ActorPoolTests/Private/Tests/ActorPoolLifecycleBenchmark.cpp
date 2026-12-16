@@ -2,9 +2,9 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "ActorPoolAutomationFixture.h"
-#include "ActorPoolSettings.h"
-#include "HAL/PlatformTime.h"
+	#include "ActorPoolAutomationFixture.h"
+	#include "ActorPoolSettings.h"
+	#include "HAL/PlatformTime.h"
 
 using ActorPool::Tests::FActorPoolTestWorld;
 using ActorPool::Tests::MakeDefinition;
@@ -28,27 +28,23 @@ bool FActorPoolLifecycleBenchmark::RunTest(const FString& Parameters)
 	UWorld& World = *Pool->GetWorld();
 
 	const FActorPoolRegistrationResult Warm = Pool->RegisterPool(MakeDefinition());
-	if (!TestTrue(TEXT("Warm pool registers"), Warm.Succeeded()) ||
-		!TestEqual(TEXT("One actor is warmed for the sequential workload"), Pool->PrewarmImmediate(Warm.Id, 1), 1))
+	if (!TestTrue(TEXT("Warm pool registers"), Warm.Succeeded()) || !TestEqual(TEXT("One actor is warmed for the sequential workload"), Pool->PrewarmImmediate(Warm.Id, 1), 1))
 	{
 		return false;
 	}
 	FActorSpawnParameters NativeSpawn;
 	NativeSpawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	const auto Native = [&](const FTransform& Transform)
-	{
+	const auto Native = [&](const FTransform& Transform) {
 		AActor* Actor = World.SpawnActor<ATargetPoint>(Transform.GetLocation(), Transform.Rotator(), NativeSpawn);
 		return Actor && Actor->Destroy();
 	};
-	const auto Pooled = [&](const FTransform& Transform)
-	{
+	const auto Pooled = [&](const FTransform& Transform) {
 		FActorPoolAcquireParams Params;
 		Params.Transform = Transform;
 		const FActorPoolAcquireResult Result = Pool->Acquire(Warm.Id, Params);
 		return Result.Succeeded() && Pool->Release(Result.Handle, EActorPoolReleaseReason::Completed) == EActorPoolReleaseResult::Released;
 	};
-	const auto TransformFor = [](int32 Operation)
-	{
+	const auto TransformFor = [](int32 Operation) {
 		// Inert TargetPoints exercise the same placement sequence without overlap reactions.
 		return FTransform(FVector(100.0 * (Operation % 8), 100.0 * ((Operation / 8) % 8), 100.0));
 	};
@@ -67,8 +63,7 @@ bool FActorPoolLifecycleBenchmark::RunTest(const FString& Parameters)
 	NativeSamples.Reserve(Repeats * GroupCount);
 	WarmSamples.Reserve(Repeats * GroupCount);
 	ColdSamples.Reserve(Repeats);
-	const auto Measure = [&](TFunctionRef<bool(const FTransform&)> RunActor, TArray<double>& Samples)
-	{
+	const auto Measure = [&](TFunctionRef<bool(const FTransform&)> RunActor, TArray<double>& Samples) {
 		for (int32 Group = 0; Group < GroupCount; ++Group)
 		{
 			const double Start = FPlatformTime::Seconds();
@@ -112,8 +107,7 @@ bool FActorPoolLifecycleBenchmark::RunTest(const FString& Parameters)
 		}
 	}
 
-	const auto Print = [this](const TCHAR* Mode, TArray<double>& Samples, int32 SampleOperations)
-	{
+	const auto Print = [this](const TCHAR* Mode, TArray<double>& Samples, int32 SampleOperations) {
 		for (int32 Index = 0; Index < Samples.Num(); ++Index)
 		{
 			AddInfo(FString::Printf(TEXT("ActorPoolBenchmarkSample,%s,%d,%d,%.5f"),

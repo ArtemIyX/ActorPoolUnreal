@@ -38,28 +38,28 @@ namespace
 	{
 		switch (Error)
 		{
-		case EActorPoolRegistrationError::None:
-			return EActorPoolAcquireError::None;
-		case EActorPoolRegistrationError::InvalidWorld:
-			return EActorPoolAcquireError::InvalidWorld;
-		case EActorPoolRegistrationError::WrongThread:
-			return EActorPoolAcquireError::WrongThread;
-		case EActorPoolRegistrationError::WorldShuttingDown:
-			return EActorPoolAcquireError::WorldShuttingDown;
-		case EActorPoolRegistrationError::ConfigPending:
-			return EActorPoolAcquireError::ConfigPending;
-		case EActorPoolRegistrationError::InvalidClass:
-			return EActorPoolAcquireError::TypeMismatch;
-		case EActorPoolRegistrationError::InvalidConfiguration:
-			return EActorPoolAcquireError::InvalidParameters;
-		case EActorPoolRegistrationError::CapacityExhausted:
-			return EActorPoolAcquireError::CapacityExhausted;
-		case EActorPoolRegistrationError::UnsupportedMode:
-			return EActorPoolAcquireError::UnsupportedMode;
-		case EActorPoolRegistrationError::ReentrantOperation:
-			return EActorPoolAcquireError::ReentrantOperation;
-		case EActorPoolRegistrationError::ConfigurationConflict:
-			return EActorPoolAcquireError::InvalidPool;
+			case EActorPoolRegistrationError::None:
+				return EActorPoolAcquireError::None;
+			case EActorPoolRegistrationError::InvalidWorld:
+				return EActorPoolAcquireError::InvalidWorld;
+			case EActorPoolRegistrationError::WrongThread:
+				return EActorPoolAcquireError::WrongThread;
+			case EActorPoolRegistrationError::WorldShuttingDown:
+				return EActorPoolAcquireError::WorldShuttingDown;
+			case EActorPoolRegistrationError::ConfigPending:
+				return EActorPoolAcquireError::ConfigPending;
+			case EActorPoolRegistrationError::InvalidClass:
+				return EActorPoolAcquireError::TypeMismatch;
+			case EActorPoolRegistrationError::InvalidConfiguration:
+				return EActorPoolAcquireError::InvalidParameters;
+			case EActorPoolRegistrationError::CapacityExhausted:
+				return EActorPoolAcquireError::CapacityExhausted;
+			case EActorPoolRegistrationError::UnsupportedMode:
+				return EActorPoolAcquireError::UnsupportedMode;
+			case EActorPoolRegistrationError::ReentrantOperation:
+				return EActorPoolAcquireError::ReentrantOperation;
+			case EActorPoolRegistrationError::ConfigurationConflict:
+				return EActorPoolAcquireError::InvalidPool;
 		}
 
 		return EActorPoolAcquireError::InvalidPool;
@@ -70,13 +70,12 @@ namespace
 	{
 		return IsValid(Profile) ? Service.RegisterPool(*Profile) : Service.RegisterPool(MakeDefinition(ActorClass, nullptr));
 	}
-}
+} // namespace
 
 void UActorPoolBlueprintLibrary::PreloadPoolProfile(const UObject* WorldContextObject, UActorPoolProfile* Profile,
 	const FActorPoolProfileReady& OnReady)
 {
-	PreloadPoolProfileAsync(WorldContextObject, Profile, [OnReady](EActorPoolRegistrationError Error)
-	{
+	PreloadPoolProfileAsync(WorldContextObject, Profile, [OnReady](EActorPoolRegistrationError Error) {
 		OnReady.ExecuteIfBound(Error);
 	});
 }
@@ -87,8 +86,7 @@ void UActorPoolBlueprintLibrary::PreloadPoolProfileAsync(const UObject* WorldCon
 	const TSharedRef<TUniqueFunction<void(EActorPoolRegistrationError)>> Pending =
 		MakeShared<TUniqueFunction<void(EActorPoolRegistrationError)>>(MoveTemp(OnReady));
 
-	auto Complete = [Pending](EActorPoolRegistrationError Error)
-	{
+	auto Complete = [Pending](EActorPoolRegistrationError Error) {
 		if (*Pending)
 		{
 			TUniqueFunction<void(EActorPoolRegistrationError)> Callback = MoveTemp(*Pending);
@@ -120,8 +118,7 @@ void UActorPoolBlueprintLibrary::PreloadPoolProfileAsync(const UObject* WorldCon
 	// The streamable manager keeps the class resident through completion. Registration then
 	// transfers class retention to the world subsystem.
 	const TSharedPtr<FStreamableHandle> Request = UAssetManager::GetStreamableManager().RequestAsyncLoad(Path,
-		FStreamableDelegate::CreateLambda([WeakService, RetainedProfile, Path, Complete]()
-		{
+		FStreamableDelegate::CreateLambda([WeakService, RetainedProfile, Path, Complete]() {
 			UActorPoolSubsystem* ActiveService = WeakService.Get();
 			UActorPoolProfile* LoadedProfile = RetainedProfile->Get();
 			if (!ActiveService)

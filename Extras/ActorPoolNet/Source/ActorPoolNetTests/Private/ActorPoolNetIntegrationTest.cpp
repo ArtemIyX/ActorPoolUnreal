@@ -73,8 +73,7 @@ bool FActorPoolAwakeIntegrationTest::RunTest(const FString&)
 	}
 
 	const FActorPoolRegistrationResult Registration = Service->RegisterPool(Definition);
-	if (!TestTrue(TEXT("Register managed replicated actor pool"), Registration.Succeeded()) ||
-		!TestEqual(TEXT("Prewarm leaves network actor inactive"), Service->PrewarmImmediate(Registration.Id, 1), 1))
+	if (!TestTrue(TEXT("Register managed replicated actor pool"), Registration.Succeeded()) || !TestEqual(TEXT("Prewarm leaves network actor inactive"), Service->PrewarmImmediate(Registration.Id, 1), 1))
 	{
 		return false;
 	}

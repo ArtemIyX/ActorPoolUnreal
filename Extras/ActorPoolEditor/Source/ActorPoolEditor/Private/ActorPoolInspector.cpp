@@ -31,11 +31,16 @@ namespace ActorPool::Editor
 		{
 			switch (Mode)
 			{
-			case NM_Standalone: return TEXT("Standalone");
-			case NM_DedicatedServer: return TEXT("Dedicated server");
-			case NM_ListenServer: return TEXT("Listen server");
-			case NM_Client: return TEXT("Client");
-			default: return TEXT("Unknown");
+				case NM_Standalone:
+					return TEXT("Standalone");
+				case NM_DedicatedServer:
+					return TEXT("Dedicated server");
+				case NM_ListenServer:
+					return TEXT("Listen server");
+				case NM_Client:
+					return TEXT("Client");
+				default:
+					return TEXT("Unknown");
 			}
 		}
 
@@ -59,7 +64,7 @@ namespace ActorPool::Editor
 		{
 		public:
 			SLATE_BEGIN_ARGS(SActorPoolRow) {}
-				SLATE_ARGUMENT(TSharedPtr<FPoolRow>, Row)
+			SLATE_ARGUMENT(TSharedPtr<FPoolRow>, Row)
 			SLATE_END_ARGS()
 
 			void Construct(const FArguments& Arguments, const TSharedRef<STableViewBase>& Owner)
@@ -84,7 +89,8 @@ namespace ActorPool::Editor
 				else if (Column == ReuseColumn)
 				{
 					const double Hit = Stats.AcquireAttempts > 0
-						? 100.0 * static_cast<double>(Stats.WarmAcquisitions) / Stats.AcquireAttempts : 0.0;
+						? 100.0 * static_cast<double>(Stats.WarmAcquisitions) / Stats.AcquireAttempts
+						: 0.0;
 					Label = FString::Printf(TEXT("%.1f%% warm, %lld misses"), Hit, Stats.Misses);
 				}
 				else if (Column == WorkColumn)
@@ -102,7 +108,7 @@ namespace ActorPool::Editor
 		private:
 			TSharedPtr<FPoolRow> Row;
 		};
-	}
+	} // namespace
 
 	TArray<TSharedPtr<FPieInstance>> GetPieInstances()
 	{
@@ -116,7 +122,7 @@ namespace ActorPool::Editor
 				{
 					const FString Label = FString::Printf(TEXT("PIE %d | %s | %s"), Context.PIEInstance,
 						NetModeName(World->GetNetMode()), *World->GetMapName());
-					Instances.Add(MakeShared<FPieInstance>(FPieInstance{World, Label}));
+					Instances.Add(MakeShared<FPieInstance>(FPieInstance{ World, Label }));
 				}
 			}
 		}
@@ -157,98 +163,54 @@ namespace ActorPool::Editor
 	void SActorPoolInspector::Construct(const FArguments&)
 	{
 		ChildSlot
-		[
-			SNew(SBorder).Padding(8)
-			[
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
-					[
-						SAssignNew(WorldPicker, SComboBox<TSharedPtr<FPieInstance>>)
-						.OptionsSource(&Worlds)
-						.OnSelectionChanged(this, &SActorPoolInspector::SelectWorld)
-						.OnGenerateWidget_Lambda([](TSharedPtr<FPieInstance> Item)
-						{
-							return SNew(STextBlock).Text(FText::FromString(Item->Label));
-						})
-						[
-							SNew(STextBlock).Text(this, &SActorPoolInspector::WorldLabel)
-						]
-					]
-					+ SHorizontalBox::Slot().FillWidth(1)
-					[
-						SNew(SSearchBox)
-						.HintText(LOCTEXT("FilterHint", "Filter by class, profile, scope or network mode"))
-						.OnTextChanged(this, &SActorPoolInspector::FilterChanged)
-					]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0)
-					[
-						SNew(SButton).Text(this, &SActorPoolInspector::SortLabel).OnClicked(this, &SActorPoolInspector::CycleSort)
-					]
-				]
-				+ SVerticalBox::Slot().FillHeight(1)
-				[
-					SAssignNew(PoolList, SListView<TSharedPtr<FPoolRow>>)
-					.ListItemsSource(&Rows)
-					.SelectionMode(ESelectionMode::Single)
-					.OnSelectionChanged(this, &SActorPoolInspector::SelectPool)
-					.OnGenerateRow_Lambda([](TSharedPtr<FPoolRow> Row, const TSharedRef<STableViewBase>& Owner)
-					{
-						return SNew(SActorPoolRow, Owner).Row(Row);
-					})
-					.HeaderRow
-					(
-						SNew(SHeaderRow)
-						+ SHeaderRow::Column(IdentityColumn).DefaultLabel(LOCTEXT("PoolColumn", "Pool")).FillWidth(2)
-						+ SHeaderRow::Column(OccupancyColumn).DefaultLabel(LOCTEXT("OccupancyColumn", "Active / Free / Quarantined / Live / Max")).FillWidth(1.5f)
-						+ SHeaderRow::Column(ReuseColumn).DefaultLabel(LOCTEXT("ReuseColumn", "Warm hit rate / Misses"))
-						+ SHeaderRow::Column(WorkColumn).DefaultLabel(LOCTEXT("WorkColumn", "Prewarm / Commands / Overdue / Scheduler")).FillWidth(1.5f)
-					)
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 0)
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
-					[
-						SNew(SSpinBox<int32>).MinValue(1).MaxValue(100000).MinDesiredWidth(56).Value(1)
-						.ToolTipText(LOCTEXT("CountHint", "Target free actors for prewarm, or maximum actors to trim"))
-						.OnValueChanged_Lambda([this](int32 Count) { RequestedCount = Count; })
-					]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-					[
-						SNew(SButton).Text(LOCTEXT("Prewarm", "Schedule Prewarm")).IsEnabled(this, &SActorPoolInspector::CanAct)
-						.OnClicked(this, &SActorPoolInspector::Apply, EAction::Prewarm)
-					]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-					[
-						SNew(SButton).Text(LOCTEXT("Trim", "Trim Idle")).IsEnabled(this, &SActorPoolInspector::CanAct)
-						.OnClicked(this, &SActorPoolInspector::Apply, EAction::Trim)
-					]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-					[
-						SNew(SButton).Text(LOCTEXT("Drain", "Drain")).IsEnabled(this, &SActorPoolInspector::CanAct)
-						.ToolTipText(LOCTEXT("DrainHint", "Stop new acquisitions and retire idle actors. Outstanding leases retire when released."))
-						.OnClicked(this, &SActorPoolInspector::Apply, EAction::Drain)
-					]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-					[
-						SNew(SButton).Text(LOCTEXT("Validate", "Validate")).IsEnabled(this, &SActorPoolInspector::CanAct)
-						.OnClicked(this, &SActorPoolInspector::Apply, EAction::Validate)
-					]
-					+ SHorizontalBox::Slot().AutoWidth()
-					[
-						SNew(SButton).Text(LOCTEXT("Export", "Export CSV")).IsEnabled_Lambda([this] { return !Rows.IsEmpty(); })
-						.OnClicked(this, &SActorPoolInspector::ExportCsv)
-					]
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 0)
-				[
-					SNew(STextBlock).Text(this, &SActorPoolInspector::GetStatus).AutoWrapText(true)
-				]
-			]
-		];
+			[SNew(SBorder).Padding(8)
+					[SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+							[SNew(SHorizontalBox)
+								+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
+									[SAssignNew(WorldPicker, SComboBox<TSharedPtr<FPieInstance>>)
+											.OptionsSource(&Worlds)
+											.OnSelectionChanged(this, &SActorPoolInspector::SelectWorld)
+											.OnGenerateWidget_Lambda([](TSharedPtr<FPieInstance> Item) {
+												return SNew(STextBlock).Text(FText::FromString(Item->Label));
+											})
+												[SNew(STextBlock).Text(this, &SActorPoolInspector::WorldLabel)]]
+								+ SHorizontalBox::Slot().FillWidth(1)
+									[SNew(SSearchBox)
+											.HintText(LOCTEXT("FilterHint", "Filter by class, profile, scope or network mode"))
+											.OnTextChanged(this, &SActorPoolInspector::FilterChanged)]
+								+ SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0)
+									[SNew(SButton).Text(this, &SActorPoolInspector::SortLabel).OnClicked(this, &SActorPoolInspector::CycleSort)]]
+						+ SVerticalBox::Slot().FillHeight(1)
+							[SAssignNew(PoolList, SListView<TSharedPtr<FPoolRow>>)
+									.ListItemsSource(&Rows)
+									.SelectionMode(ESelectionMode::Single)
+									.OnSelectionChanged(this, &SActorPoolInspector::SelectPool)
+									.OnGenerateRow_Lambda([](TSharedPtr<FPoolRow> Row, const TSharedRef<STableViewBase>& Owner) {
+										return SNew(SActorPoolRow, Owner).Row(Row);
+									})
+									.HeaderRow(
+										SNew(SHeaderRow)
+										+ SHeaderRow::Column(IdentityColumn).DefaultLabel(LOCTEXT("PoolColumn", "Pool")).FillWidth(2)
+										+ SHeaderRow::Column(OccupancyColumn).DefaultLabel(LOCTEXT("OccupancyColumn", "Active / Free / Quarantined / Live / Max")).FillWidth(1.5f)
+										+ SHeaderRow::Column(ReuseColumn).DefaultLabel(LOCTEXT("ReuseColumn", "Warm hit rate / Misses"))
+										+ SHeaderRow::Column(WorkColumn).DefaultLabel(LOCTEXT("WorkColumn", "Prewarm / Commands / Overdue / Scheduler")).FillWidth(1.5f))]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 0)
+							[SNew(SHorizontalBox)
+								+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
+									[SNew(SSpinBox<int32>).MinValue(1).MaxValue(100000).MinDesiredWidth(56).Value(1).ToolTipText(LOCTEXT("CountHint", "Target free actors for prewarm, or maximum actors to trim")).OnValueChanged_Lambda([this](int32 Count) { RequestedCount = Count; })]
+								+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+									[SNew(SButton).Text(LOCTEXT("Prewarm", "Schedule Prewarm")).IsEnabled(this, &SActorPoolInspector::CanAct).OnClicked(this, &SActorPoolInspector::Apply, EAction::Prewarm)]
+								+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+									[SNew(SButton).Text(LOCTEXT("Trim", "Trim Idle")).IsEnabled(this, &SActorPoolInspector::CanAct).OnClicked(this, &SActorPoolInspector::Apply, EAction::Trim)]
+								+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+									[SNew(SButton).Text(LOCTEXT("Drain", "Drain")).IsEnabled(this, &SActorPoolInspector::CanAct).ToolTipText(LOCTEXT("DrainHint", "Stop new acquisitions and retire idle actors. Outstanding leases retire when released.")).OnClicked(this, &SActorPoolInspector::Apply, EAction::Drain)]
+								+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+									[SNew(SButton).Text(LOCTEXT("Validate", "Validate")).IsEnabled(this, &SActorPoolInspector::CanAct).OnClicked(this, &SActorPoolInspector::Apply, EAction::Validate)]
+								+ SHorizontalBox::Slot().AutoWidth()
+									[SNew(SButton).Text(LOCTEXT("Export", "Export CSV")).IsEnabled_Lambda([this] { return !Rows.IsEmpty(); }).OnClicked(this, &SActorPoolInspector::ExportCsv)]]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 0)
+							[SNew(STextBlock).Text(this, &SActorPoolInspector::GetStatus).AutoWrapText(true)]]];
 		RefreshWorlds();
 	}
 
@@ -280,8 +242,7 @@ namespace ActorPool::Editor
 		}
 
 		const TWeakObjectPtr<UWorld> Previous = SelectedWorld ? SelectedWorld->World : nullptr;
-		const TSharedPtr<FPieInstance>* Matching = Current.FindByPredicate([Previous](const TSharedPtr<FPieInstance>& Item)
-		{
+		const TSharedPtr<FPieInstance>* Matching = Current.FindByPredicate([Previous](const TSharedPtr<FPieInstance>& Item) {
 			return Item->World == Previous;
 		});
 		const TSharedPtr<FPieInstance> Next = Matching ? *Matching : nullptr;
@@ -316,12 +277,11 @@ namespace ActorPool::Editor
 					*Stats.ProfileName.ToString(), *Stats.Scope.ToString(), *PoolNetworkMode(Stats.NetworkMode));
 				if (Filter.IsEmpty() || Identity.Contains(Filter))
 				{
-					Rows.Add(MakeShared<FPoolRow>(FPoolRow{Id, MoveTemp(Stats), MoveTemp(Identity)}));
+					Rows.Add(MakeShared<FPoolRow>(FPoolRow{ Id, MoveTemp(Stats), MoveTemp(Identity) }));
 				}
 			}
 
-			Rows.Sort([this](const TSharedPtr<FPoolRow>& Left, const TSharedPtr<FPoolRow>& Right)
-			{
+			Rows.Sort([this](const TSharedPtr<FPoolRow>& Left, const TSharedPtr<FPoolRow>& Right) {
 				const FActorPoolStats& A = Left->Snapshot;
 				const FActorPoolStats& B = Right->Snapshot;
 				if (Sort == ESort::Misses && A.Misses != B.Misses)
@@ -341,8 +301,7 @@ namespace ActorPool::Editor
 		}
 
 		PoolList->RequestListRefresh();
-		const TSharedPtr<FPoolRow>* Matching = Rows.FindByPredicate([Previous](const TSharedPtr<FPoolRow>& Item)
-		{
+		const TSharedPtr<FPoolRow>* Matching = Rows.FindByPredicate([Previous](const TSharedPtr<FPoolRow>& Item) {
 			return Item->Id == Previous;
 		});
 		if (Matching)
@@ -390,22 +349,22 @@ namespace ActorPool::Editor
 
 		switch (Action)
 		{
-		case EAction::Validate:
-			Status = Service->ValidatePool(SelectedPool) ? LOCTEXT("Valid", "Pool invariants passed.")
-				: LOCTEXT("Invalid", "Pool validation failed or the pool has closed.");
-			break;
-		case EAction::Prewarm:
-			Status = Service->SchedulePrewarm(SelectedPool, RequestedCount) ? LOCTEXT("PrewarmQueued", "Prewarm scheduled.")
-				: LOCTEXT("PrewarmRejected", "Prewarm request rejected.");
-			break;
-		case EAction::Trim:
-			Status = Service->TrimIdle(SelectedPool, RequestedCount) ? LOCTEXT("TrimQueued", "Idle trim scheduled.")
-				: LOCTEXT("TrimRejected", "Idle trim request rejected.");
-			break;
-		case EAction::Drain:
-			Status = Service->UnregisterPool(SelectedPool, EActorPoolRemovalPolicy::Drain) ? LOCTEXT("DrainQueued", "Pool is draining.")
-				: LOCTEXT("DrainRejected", "Drain request rejected.");
-			break;
+			case EAction::Validate:
+				Status = Service->ValidatePool(SelectedPool) ? LOCTEXT("Valid", "Pool invariants passed.")
+															 : LOCTEXT("Invalid", "Pool validation failed or the pool has closed.");
+				break;
+			case EAction::Prewarm:
+				Status = Service->SchedulePrewarm(SelectedPool, RequestedCount) ? LOCTEXT("PrewarmQueued", "Prewarm scheduled.")
+																				: LOCTEXT("PrewarmRejected", "Prewarm request rejected.");
+				break;
+			case EAction::Trim:
+				Status = Service->TrimIdle(SelectedPool, RequestedCount) ? LOCTEXT("TrimQueued", "Idle trim scheduled.")
+																		 : LOCTEXT("TrimRejected", "Idle trim request rejected.");
+				break;
+			case EAction::Drain:
+				Status = Service->UnregisterPool(SelectedPool, EActorPoolRemovalPolicy::Drain) ? LOCTEXT("DrainQueued", "Pool is draining.")
+																							   : LOCTEXT("DrainRejected", "Drain request rejected.");
+				break;
 		}
 		RefreshRows();
 		return FReply::Handled();
@@ -415,10 +374,18 @@ namespace ActorPool::Editor
 	{
 		switch (Sort)
 		{
-		case ESort::PoolId: Sort = ESort::Misses; break;
-		case ESort::Misses: Sort = ESort::Utilization; break;
-		case ESort::Utilization: Sort = ESort::Metadata; break;
-		case ESort::Metadata: Sort = ESort::PoolId; break;
+			case ESort::PoolId:
+				Sort = ESort::Misses;
+				break;
+			case ESort::Misses:
+				Sort = ESort::Utilization;
+				break;
+			case ESort::Utilization:
+				Sort = ESort::Metadata;
+				break;
+			case ESort::Metadata:
+				Sort = ESort::PoolId;
+				break;
 		}
 		RefreshRows();
 		return FReply::Handled();
@@ -463,12 +430,16 @@ namespace ActorPool::Editor
 	{
 		switch (Sort)
 		{
-		case ESort::Misses: return LOCTEXT("SortMisses", "Sort by Misses");
-		case ESort::Utilization: return LOCTEXT("SortUtilization", "Sort by Utilization");
-		case ESort::Metadata: return LOCTEXT("SortMetadata", "Sort by Metadata");
-		default: return LOCTEXT("SortPoolId", "Sort by Pool ID");
+			case ESort::Misses:
+				return LOCTEXT("SortMisses", "Sort by Misses");
+			case ESort::Utilization:
+				return LOCTEXT("SortUtilization", "Sort by Utilization");
+			case ESort::Metadata:
+				return LOCTEXT("SortMetadata", "Sort by Metadata");
+			default:
+				return LOCTEXT("SortPoolId", "Sort by Pool ID");
 		}
 	}
-}
+} // namespace ActorPool::Editor
 
 #undef LOCTEXT_NAMESPACE

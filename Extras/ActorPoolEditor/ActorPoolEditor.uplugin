@@ -8,8 +8,20 @@
 	"CanContainContent": false,
 	"EnabledByDefault": false,
 	"Plugins": [
-		{ "Name": "ActorPool", "Enabled": true },
-		{ "Name": "DataValidation", "Enabled": true }
+		{
+			"Name": "ActorPool",
+			"Enabled": true
+		},
+		{
+			"Name": "DataValidation",
+			"Enabled": true
+		}
 	],
-	"Modules": [{ "Name": "ActorPoolEditor", "Type": "Editor", "LoadingPhase": "PostEngineInit" }]
+	"Modules": [
+		{
+			"Name": "ActorPoolEditor",
+			"Type": "Editor",
+			"LoadingPhase": "PostEngineInit"
+		}
+	]
 }

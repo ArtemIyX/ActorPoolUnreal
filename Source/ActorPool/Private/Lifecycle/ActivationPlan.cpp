@@ -57,15 +57,14 @@ namespace ActorPool::Lifecycle
 			const UWorld* World = Actor.GetWorld();
 			const FCollisionQueryParams Query(SCENE_QUERY_STAT(ActorPoolPlacement), false, &Actor);
 			const FCollisionResponseParams Response(Primitive.GetCollisionResponseToChannels());
-			return World && !Shape.IsNearlyZero() && !World->OverlapBlockingTestByChannel(Transform.GetLocation(),
-				Transform.GetRotation(), Primitive.GetCollisionObjectType(), Shape, Query, Response);
+			return World && !Shape.IsNearlyZero() && !World->OverlapBlockingTestByChannel(Transform.GetLocation(), Transform.GetRotation(), Primitive.GetCollisionObjectType(), Shape, Query, Response);
 		}
 
 		EActorPoolStepResult ResultAfter(const AActor& Actor, TFunctionRef<bool()> IsCurrent, EActorPoolStepResult Result)
 		{
 			return CanTouch(Actor, IsCurrent) ? Result : EActorPoolStepResult::Invalidated;
 		}
-	}
+	} // namespace
 
 	EActorPoolStepResult FActivationPlan::Build(AActor& Actor, EActorPoolLifecycleTier InTier, bool bInAllowDynamicComponents,
 		TSharedPtr<const IActorPoolAdapter> InAdapter)
@@ -130,29 +129,29 @@ namespace ActorPool::Lifecycle
 
 			if (Component->PrimaryComponentTick.bCanEverTick)
 			{
-				const FTickBaseline* Old = bRebuild ? TickPlan.FindByPredicate([Component](const FTickBaseline& Entry)
-				{
+				const FTickBaseline* Old = bRebuild ? TickPlan.FindByPredicate([Component](const FTickBaseline& Entry) {
 					return Entry.Component.Get() == Component;
-				}) : nullptr;
-				NextTicks.Add(Old ? *Old : FTickBaseline{Component, Component->IsComponentTickEnabled()});
+				})
+													: nullptr;
+				NextTicks.Add(Old ? *Old : FTickBaseline{ Component, Component->IsComponentTickEnabled() });
 			}
 
 			if (USceneComponent* Scene = Cast<USceneComponent>(Component))
 			{
-				const FSceneBaseline* Old = bRebuild ? ScenePlan.FindByPredicate([Scene](const FSceneBaseline& Entry)
-				{
+				const FSceneBaseline* Old = bRebuild ? ScenePlan.FindByPredicate([Scene](const FSceneBaseline& Entry) {
 					return Entry.Component.Get() == Scene;
-				}) : nullptr;
-				NextScenes.Add(Old ? *Old : FSceneBaseline{Scene, Scene->GetVisibleFlag(), Scene->bHiddenInGame != 0});
+				})
+													 : nullptr;
+				NextScenes.Add(Old ? *Old : FSceneBaseline{ Scene, Scene->GetVisibleFlag(), Scene->bHiddenInGame != 0 });
 			}
 
 			if (Primitive)
 			{
-				const FPrimitiveBaseline* Old = bRebuild ? PrimitivePlan.FindByPredicate([Primitive](const FPrimitiveBaseline& Entry)
-				{
+				const FPrimitiveBaseline* Old = bRebuild ? PrimitivePlan.FindByPredicate([Primitive](const FPrimitiveBaseline& Entry) {
 					return Entry.Component.Get() == Primitive;
-				}) : nullptr;
-				NextPrimitives.Add(Old ? *Old : FPrimitiveBaseline{Primitive, Primitive->BodyInstance.GetCollisionEnabled(false), Primitive->GetGenerateOverlapEvents()});
+				})
+														 : nullptr;
+				NextPrimitives.Add(Old ? *Old : FPrimitiveBaseline{ Primitive, Primitive->BodyInstance.GetCollisionEnabled(false), Primitive->GetGenerateOverlapEvents() });
 			}
 		}
 
@@ -188,7 +187,8 @@ namespace ActorPool::Lifecycle
 		if (bPlanDirty)
 		{
 			const EActorPoolStepResult Result = bAllowDynamicComponents
-				? Quiesce(Actor, Context, IsCurrent) : EActorPoolStepResult::Unsupported;
+				? Quiesce(Actor, Context, IsCurrent)
+				: EActorPoolStepResult::Unsupported;
 			if (Result != EActorPoolStepResult::Ok)
 			{
 				return Result;
@@ -202,7 +202,8 @@ namespace ActorPool::Lifecycle
 		if (Placement != EActorPoolPlacementMode::TeleportAlways)
 		{
 			const UPrimitiveComponent* RootPrimitive = PrimitivePlan.Num() == 1
-				? FindComponent(PrimitivePlan[0].Component, Actor) : nullptr;
+				? FindComponent(PrimitivePlan[0].Component, Actor)
+				: nullptr;
 			const bool bCanCheckShape = !Context.Transform.ContainsNaN() && Context.Transform.IsRotationNormalized()
 				&& RootPrimitive && RootPrimitive == Actor.GetRootComponent()
 				&& Placement == EActorPoolPlacementMode::ValidateThenTeleport;
@@ -246,10 +247,10 @@ namespace ActorPool::Lifecycle
 			{
 				return EActorPoolStepResult::Invalidated;
 			}
-				if (!bPlaced)
-				{
-					return EActorPoolStepResult::PlacementMutated;
-				}
+			if (!bPlaced)
+			{
+				return EActorPoolStepResult::PlacementMutated;
+			}
 		}
 
 		if (Adapter)
@@ -538,11 +539,12 @@ namespace ActorPool::Lifecycle
 			}
 		}
 		return !bPlanDirty && Actor.GetComponents().Num() == ComponentCount
-			? EActorPoolStepResult::Ok : EActorPoolStepResult::Unsupported;
+			? EActorPoolStepResult::Ok
+			: EActorPoolStepResult::Unsupported;
 	}
 
 	bool FActivationPlan::IsFenceComplete(const AActor& Actor) const
 	{
 		return Adapter && IsValid(&Actor) && !Actor.IsActorBeingDestroyed() && Adapter->IsFenceComplete(Actor);
 	}
-}
+} // namespace ActorPool::Lifecycle

@@ -22,8 +22,7 @@ EDataValidationResult UActorPoolProfileValidator::ValidateLoadedAsset_Implementa
 	}
 
 	bool bValid = true;
-	const auto Fail = [this, Profile, &bValid](const FText& Message)
-	{
+	const auto Fail = [this, Profile, &bValid](const FText& Message) {
 		AssetFails(Profile, Message);
 		bValid = false;
 	};
@@ -34,8 +33,9 @@ EDataValidationResult UActorPoolProfileValidator::ValidateLoadedAsset_Implementa
 		Fail(LOCTEXT("Limits", "Pool capacity, reservation, scheduling, or exhaustion settings conflict."));
 	}
 	if ((Options.Lifecycle == EActorPoolLifecycleTier::StrictCustom
-		|| Options.NetworkMode == EActorPoolNetworkMode::ReplicatedAuthoritative
-		|| Options.Placement == EActorPoolPlacementMode::AdjustOrReject) && Options.AdapterName.IsNone())
+			|| Options.NetworkMode == EActorPoolNetworkMode::ReplicatedAuthoritative
+			|| Options.Placement == EActorPoolPlacementMode::AdjustOrReject)
+		&& Options.AdapterName.IsNone())
 	{
 		Fail(LOCTEXT("MissingAdapter", "This lifecycle, network, or placement policy requires a named adapter."));
 	}

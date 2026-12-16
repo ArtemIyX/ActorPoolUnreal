@@ -2,7 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "Modules/ModuleManager.h"
+	#include "Modules/ModuleManager.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPoolSmokeTest, "ActorPool.Unit.Smoke",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

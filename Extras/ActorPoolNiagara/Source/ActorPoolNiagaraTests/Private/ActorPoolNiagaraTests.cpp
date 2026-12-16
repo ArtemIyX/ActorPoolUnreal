@@ -4,15 +4,15 @@ IMPLEMENT_MODULE(FDefaultModuleImpl, ActorPoolNiagaraTests)
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "ActorPoolNiagaraActor.h"
-#include "ActorPoolNiagaraAdapter.h"
-#include "ActorPoolSubsystem.h"
-#include "Engine/Engine.h"
-#include "Engine/World.h"
-#include "GameFramework/WorldSettings.h"
-#include "Misc/AutomationTest.h"
-#include "NiagaraComponent.h"
-#include "NiagaraComponentPoolMethodEnum.h"
+	#include "ActorPoolNiagaraActor.h"
+	#include "ActorPoolNiagaraAdapter.h"
+	#include "ActorPoolSubsystem.h"
+	#include "Engine/Engine.h"
+	#include "Engine/World.h"
+	#include "GameFramework/WorldSettings.h"
+	#include "Misc/AutomationTest.h"
+	#include "NiagaraComponent.h"
+	#include "NiagaraComponentPoolMethodEnum.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPoolNiagaraContractTest, "ActorPool.Niagara.Contract",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
