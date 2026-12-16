@@ -43,6 +43,9 @@ public:
 	void ServerObservePoolDormancy(int64 Incarnation, bool bServerOnlyReplicaObserved);
 
 	UFUNCTION(Server, Reliable)
+	void ServerObservePoolMotion(int64 Incarnation, double PresentedX);
+
+	UFUNCTION(Server, Reliable)
 	void ServerObserveInactivePoolSnapshot(int64 Incarnation, bool bServerOnlyReplicaObserved);
 
 	UFUNCTION(Server, Reliable)
@@ -55,6 +58,7 @@ private:
 	TWeakObjectPtr<AActorPoolNetTestActor> PreviousReplica;
 	int64 LastObservedIncarnation = 0;
 	int64 LastDormantIncarnation = 0;
+	double LastObservedMotionX = 0.0;
 	bool bReportedRemoval = false;
 	bool bSawServerOnlyReplica = false;
 	bool bReportedInactiveJoin = false;
@@ -75,11 +79,14 @@ public:
 		int64 PreviousIncarnation, double PresentedX, double InstigatorX, bool bLocallyOwned,
 		bool bServerOnlyReplicaObserved, bool bSameReplica);
 	void ObserveDormancy(AActorPoolProcessController& ConnectionOwner, int64 Incarnation, bool bServerOnlyReplicaObserved);
+	void ObserveMotion(AActorPoolProcessController& ConnectionOwner, int64 Incarnation, double PresentedX);
 	void ObserveInactiveJoin(AActorPoolProcessController& ConnectionOwner, int64 Incarnation, bool bServerOnlyReplicaObserved);
 	void ObservePoolReplicaGone(AActorPoolProcessController& ConnectionOwner, int64 LastIncarnation, bool bServerOnlyReplicaObserved);
 
 private:
 	void StartFirstLease(AActorPoolProcessController& Controller);
+	void StartSecondLease(AActorPoolProcessController& Controller);
+	void PublishFixtureMotion(double X);
 	bool StartServerOnlyLease(UActorPoolSubsystem& Service);
 	void BeginInactiveJoin();
 	void DisconnectOwner();
@@ -110,6 +117,8 @@ private:
 	int64 SecondIncarnation = 0;
 	int64 ThirdIncarnation = 0;
 	int64 TransferIncarnation = 0;
+	int32 ObservedMotionCount = 0;
+	bool bTestMotion = false;
 	bool bDormantIdle = false;
 	bool bWaitingForDormancy = false;
 	bool bFirstObservedDormant = false;

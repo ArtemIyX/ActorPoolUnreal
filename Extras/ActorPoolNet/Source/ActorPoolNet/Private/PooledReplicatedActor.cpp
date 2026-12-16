@@ -22,6 +22,7 @@ void APooledReplicatedActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	ResetReplicatedLifetimeProperty(StaticClass(), AActor::StaticClass(), GetHiddenPropertyName(),
 		COND_Never, OutLifetimeProps);
 	DOREPLIFETIME(APooledReplicatedActor, PoolLifetime);
+	DOREPLIFETIME(APooledReplicatedActor, PoolMotion);
 }
 
 bool APooledReplicatedActor::CanChangePoolLifetime() const
@@ -100,20 +101,59 @@ bool APooledReplicatedActor::PublishPoolRelease()
 	return true;
 }
 
-bool APooledReplicatedActor::IsCurrentPoolAction(int64 Incarnation, const APlayerController& Requester)
+bool APooledReplicatedActor::HasActivePoolIncarnation(int64 Incarnation) const
 {
-	if (!CanChangePoolLifetime() || !PoolLifetime.bActive || Incarnation != PoolLifetime.Incarnation || Requester.GetWorld() != GetWorld())
+	if (!CanChangePoolLifetime() || !PoolLifetime.bActive || Incarnation != PoolLifetime.Incarnation)
 	{
 		return false;
 	}
-
 	const UActorPoolSubsystem* Subsystem = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
-	if (!Subsystem || !Subsystem->GetHandleForActor(*this).IsSet())
+	return Subsystem && Subsystem->GetHandleForActor(*this).IsSet();
+}
+
+bool APooledReplicatedActor::IsCurrentPoolAction(int64 Incarnation, const APlayerController& Requester)
+{
+	if (!HasActivePoolIncarnation(Incarnation) || Requester.GetWorld() != GetWorld())
 	{
 		return false;
 	}
 	const UPlayer* OwningPlayer = GetNetOwningPlayer();
 	return OwningPlayer && OwningPlayer == Requester.Player.Get();
+}
+
+bool APooledReplicatedActor::SetVersionedPoolTransform(int64 Incarnation, const FTransform& Transform)
+{
+	if (!bEnableVersionedMotion || bUpdatingAuthorityMotion || !HasActivePoolIncarnation(Incarnation) || NetDormancy != DORM_Awake || IsReplicatingMovement() || GetAttachParentActor() || !GetRootComponent())
+	{
+		return false;
+	}
+	const int64 PriorSequence = PoolMotion.Incarnation == Incarnation ? PoolMotion.Sequence : 0;
+	if (PriorSequence == TNumericLimits<int64>::Max())
+	{
+		return false;
+	}
+	FActorPoolReplicatedMotion Candidate;
+	Candidate.Incarnation = Incarnation;
+	Candidate.Sequence = PriorSequence + 1;
+	Candidate.Transform = Transform;
+	if (!Candidate.IsValidSnapshot())
+	{
+		return false;
+	}
+
+	TGuardValue<bool> UpdateGuard(bUpdatingAuthorityMotion, true);
+	if (!SetActorTransform(Transform, false, nullptr, ETeleportType::TeleportPhysics) || !HasActivePoolIncarnation(Incarnation))
+	{
+		return false;
+	}
+	Candidate.Transform = GetActorTransform();
+	if (!Candidate.IsValidSnapshot())
+	{
+		return false;
+	}
+	PoolMotion = Candidate;
+	ForceNetUpdate();
+	return true;
 }
 
 int64 APooledReplicatedActor::GetPoolIncarnation() const
@@ -142,6 +182,7 @@ void APooledReplicatedActor::BeginPlay()
 	if (!HasAuthority() && IsValid(this) && !IsActorBeingDestroyed())
 	{
 		SetActorEnableCollision(false);
+		OnRep_PoolMotion();
 		OnRep_PoolLifetime();
 		RetryPoolPresentation();
 	}
@@ -167,6 +208,25 @@ void APooledReplicatedActor::OnRep_PoolLifetime()
 	RetryPoolPresentation();
 }
 
+void APooledReplicatedActor::OnRep_PoolMotion()
+{
+	if (HasAuthority() || bEndingPoolPresentation || !bEnableVersionedMotion || PoolMotion.Incarnation < LatestReceived.Incarnation || !PoolMotion.CanReplace(LatestReceivedMotion))
+	{
+		return;
+	}
+	LatestReceivedMotion = PoolMotion;
+	RetryPoolPresentation();
+}
+
+void APooledReplicatedActor::ApplyCurrentPoolMotion(const FActorPoolReplicatedState& Snapshot)
+{
+	const FActorPoolReplicatedMotion Motion = LatestReceivedMotion;
+	if (Motion.CanApplyTo(Snapshot, PresentedMotionSequence) && GetRootComponent() && SetActorTransform(Motion.Transform, false, nullptr, ETeleportType::TeleportPhysics) && IsCurrentPoolPresentation(Snapshot.Incarnation))
+	{
+		PresentedMotionSequence = Motion.Sequence;
+	}
+}
+
 void APooledReplicatedActor::RetryPoolPresentation()
 {
 	if (!IsInGameThread() || HasAuthority() || bEndingPoolPresentation || bUpdatingPoolPresentation || !HasActorBegunPlay() || IsActorBeingDestroyed())
@@ -181,7 +241,13 @@ void APooledReplicatedActor::RetryPoolPresentation()
 		QuiescePoolPresentation();
 	}
 
-	if (!IsValid(this) || IsActorBeingDestroyed() || bEndingPoolPresentation || !Snapshot.bActive || PresentedIncarnation != 0 || !CanPresentPoolLifetime(Snapshot))
+	if (IsCurrentPoolPresentation(Snapshot.Incarnation))
+	{
+		ApplyCurrentPoolMotion(Snapshot);
+		return;
+	}
+
+	if (!IsValid(this) || IsActorBeingDestroyed() || bEndingPoolPresentation || !Snapshot.bActive || !CanPresentPoolLifetime(Snapshot))
 	{
 		return;
 	}
@@ -190,7 +256,10 @@ void APooledReplicatedActor::RetryPoolPresentation()
 	{
 		return;
 	}
-	if (GetRootComponent() && !SetActorTransform(Snapshot.InitialTransform, false, nullptr, ETeleportType::TeleportPhysics))
+	const FActorPoolReplicatedMotion Motion = LatestReceivedMotion;
+	const bool bHasMotion = Motion.CanApplyTo(Snapshot, 0);
+	const FTransform& Pose = bHasMotion ? Motion.Transform : Snapshot.InitialTransform;
+	if (GetRootComponent() && !SetActorTransform(Pose, false, nullptr, ETeleportType::TeleportPhysics))
 	{
 		return;
 	}
@@ -200,6 +269,7 @@ void APooledReplicatedActor::RetryPoolPresentation()
 	}
 
 	PresentedIncarnation = Snapshot.Incarnation;
+	PresentedMotionSequence = bHasMotion ? Motion.Sequence : 0;
 	SetActorHiddenInGame(false);
 	if (IsValid(this) && !IsActorBeingDestroyed() && IsCurrentPoolPresentation(Snapshot.Incarnation))
 	{
@@ -211,6 +281,7 @@ void APooledReplicatedActor::QuiescePoolPresentation()
 {
 	const int64 PriorIncarnation = PresentedIncarnation;
 	PresentedIncarnation = 0;
+	PresentedMotionSequence = 0;
 	SetActorHiddenInGame(true);
 	if (PriorIncarnation != 0 && IsValid(this))
 	{

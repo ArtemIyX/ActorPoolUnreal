@@ -6,6 +6,7 @@ param(
 	[string[]] $Mode = @('Listen', 'Dedicated'),
 	[switch] $Relevancy,
 	[switch] $DormantIdle,
+	[switch] $VersionedMotion,
 	[ValidateRange(0, 1000)]
 	[int] $PacketLagMs = 0,
 	[ValidateRange(0, 25)]
@@ -39,6 +40,9 @@ function Start-PoolPeer {
 	}
 	if ($DormantIdle) {
 		$Options += '-ActorPoolTestDormant'
+	}
+	if ($VersionedMotion) {
+		$Options += '-ActorPoolTestVersionedMotion'
 	}
 	if ($PacketLagMs -gt 0) {
 		$Options += "-PktLag=$PacketLagMs"
@@ -119,6 +123,9 @@ try {
 			$Checkpoints = @('INACTIVE_JOIN_OBSERVED', 'TRANSFER_OBSERVED', 'OWNER_DISCONNECTED', 'SERVER_ONLY_ABSENT', 'DRAIN_OBSERVED')
 			if ($DormantIdle) {
 				$Checkpoints += @('IMMEDIATE_WAKE_OBSERVED', 'DORMANT_OBSERVED', 'WAKE_OBSERVED')
+			}
+			if ($VersionedMotion) {
+				$Checkpoints += @('MOTION_OBSERVED', 'STALE_MOTION_REJECTED')
 			}
 			foreach ($Checkpoint in $Checkpoints) {
 				if (-not (Select-String -LiteralPath $ServerLog -Pattern "ActorPoolNetProcess $Checkpoint" -SimpleMatch -Quiet)) {

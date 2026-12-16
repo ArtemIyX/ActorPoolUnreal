@@ -17,6 +17,8 @@ DEFINE_LOG_CATEGORY_STATIC(LogActorPoolNetProcess, Log, All);
 namespace
 {
 	constexpr double FirstX = 1100.0;
+	constexpr double MotionX = 1110.0;
+	constexpr double NextMotionX = 1120.0;
 	constexpr double SecondX = 1200.0;
 	constexpr double ThirdX = 1300.0;
 	constexpr double TransferX = 1400.0;
@@ -34,6 +36,11 @@ namespace
 AActorPoolServerOnlyTestActor::AActorPoolServerOnlyTestActor()
 {
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+}
+
+AActorPoolMotionTestActor::AActorPoolMotionTestActor()
+{
+	bEnableVersionedMotion = true;
 }
 
 AActorPoolProcessInstigator::AActorPoolProcessInstigator()
@@ -70,9 +77,14 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 			bReportedInactiveJoin = true;
 			ServerObserveInactivePoolSnapshot(Incarnation, bSawServerOnlyReplica);
 		}
+		const double PresentedX = ReplicatedActor.GetActorLocation().X;
+		if (Incarnation == LastObservedIncarnation && bSameReplica && bPresenting && PresentedX != LastObservedMotionX && (FMath::IsNearlyEqual(PresentedX, MotionX) || FMath::IsNearlyEqual(PresentedX, NextMotionX)))
+		{
+			LastObservedMotionX = PresentedX;
+			ServerObservePoolMotion(Incarnation, PresentedX);
+		}
 		if (Incarnation > LastObservedIncarnation && bPresenting)
 		{
-			const double PresentedX = ReplicatedActor.GetActorLocation().X;
 			const bool bTransfer = FMath::IsNearlyEqual(PresentedX, TransferX);
 			const APawn* PresentedInstigator = ReplicatedActor.GetInstigator();
 			const bool bLocallyOwned = ReplicatedActor.GetOwner() == this;
@@ -114,6 +126,14 @@ void AActorPoolProcessController::ServerObservePoolDormancy_Implementation(int64
 	}
 }
 
+void AActorPoolProcessController::ServerObservePoolMotion_Implementation(int64 Incarnation, double PresentedX)
+{
+	if (auto* Fixture = GetWorld()->GetAuthGameMode<AActorPoolNetworkTestGameMode>())
+	{
+		Fixture->ObserveMotion(*this, Incarnation, PresentedX);
+	}
+}
+
 void AActorPoolProcessController::ServerObserveInactivePoolSnapshot_Implementation(int64 Incarnation, bool bServerOnlyReplicaObserved)
 {
 	if (auto* Fixture = GetWorld()->GetAuthGameMode<AActorPoolNetworkTestGameMode>())
@@ -146,6 +166,7 @@ void AActorPoolNetworkTestGameMode::StartPlay()
 	Super::StartPlay();
 	bTestRelevancy = FParse::Param(FCommandLine::Get(), TEXT("ActorPoolTestRelevancy"));
 	bDormantIdle = FParse::Param(FCommandLine::Get(), TEXT("ActorPoolTestDormant"));
+	bTestMotion = FParse::Param(FCommandLine::Get(), TEXT("ActorPoolTestVersionedMotion"));
 	UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess READY"));
 }
 
@@ -243,7 +264,7 @@ void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController&
 	}
 
 	FActorPoolDefinition Definition;
-	Definition.ActorClass = AActorPoolNetTestActor::StaticClass();
+	Definition.ActorClass = bTestMotion ? AActorPoolMotionTestActor::StaticClass() : AActorPoolNetTestActor::StaticClass();
 	Definition.ProfileName = TEXT("NetworkProcessFixture");
 	Definition.Options.MaxCapacity = 1;
 	Definition.Options.Lifecycle = EActorPoolLifecycleTier::Managed;
@@ -291,6 +312,73 @@ void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController&
 	FirstIncarnation = Actor->GetPoolIncarnation();
 }
 
+void AActorPoolNetworkTestGameMode::PublishFixtureMotion(double X)
+{
+	if (!Actor->SetVersionedPoolTransform(FirstIncarnation, FTransform(FVector(X, 0.0, 0.0))))
+	{
+		Fail(TEXT("Could not publish the active incarnation's motion"));
+	}
+}
+
+void AActorPoolNetworkTestGameMode::ObserveMotion(AActorPoolProcessController& ConnectionOwner, int64 Incarnation,
+	double PresentedX)
+{
+	if (bFinished || !bTestMotion || &ConnectionOwner != FirstController.Get())
+	{
+		return;
+	}
+	if (Incarnation != FirstIncarnation || !IsValid(Actor) || !Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner) || ObservedMotionCount >= 2 || !FMath::IsNearlyEqual(PresentedX, ObservedMotionCount == 0 ? MotionX : NextMotionX))
+	{
+		Fail(TEXT("Remote motion did not follow the expected current sequence and incarnation"));
+		return;
+	}
+	++ObservedMotionCount;
+	if (ObservedMotionCount == 1)
+	{
+		PublishFixtureMotion(NextMotionX);
+		return;
+	}
+	UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess MOTION_OBSERVED"));
+	StartSecondLease(ConnectionOwner);
+}
+
+void AActorPoolNetworkTestGameMode::StartSecondLease(AActorPoolProcessController& Controller)
+{
+	UActorPoolSubsystem* Service = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
+	if (!Service || Service->Release(Lease, EActorPoolReleaseReason::Completed) != EActorPoolReleaseResult::Released)
+	{
+		Fail(TEXT("Initial release failed"));
+		return;
+	}
+
+	if (bDormantIdle && Actor->NetDormancy != DORM_DormantAll)
+	{
+		Fail(TEXT("Rapid reuse did not begin from an actor requesting dormancy"));
+		return;
+	}
+	FActorPoolAcquireParams Params;
+	Params.Owner = &Controller;
+	Params.Instigator = FirstInstigator.Get();
+	Params.Transform.SetLocation(FVector(SecondX, 0.0, 0.0));
+	const FActorPoolAcquireResult Next = Service->Acquire(Pool, Params);
+	if (!Next.Succeeded() || Next.Actor != Actor.Get())
+	{
+		Fail(TEXT("Second lease failed to reuse the physical actor"));
+		return;
+	}
+	Lease = Next.Handle;
+	SecondIncarnation = Actor->GetPoolIncarnation();
+	if (SecondIncarnation <= FirstIncarnation || (bTestMotion && (Actor->SetVersionedPoolTransform(FirstIncarnation, FTransform(FVector(MotionX, 0.0, 0.0))) || !FMath::IsNearlyEqual(Actor->GetActorLocation().X, SecondX))))
+	{
+		Fail(TEXT("Network incarnation failed to advance or accepted a stale motion publication"));
+		return;
+	}
+	if (bTestMotion)
+	{
+		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess STALE_MOTION_REJECTED"));
+	}
+}
+
 void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessController& ConnectionOwner,
 	int64 Incarnation, int64 PreviousIncarnation, double PresentedX, double InstigatorX, bool bLocallyOwned,
 	bool bServerOnlyReplicaObserved, bool bSameReplica)
@@ -314,7 +402,7 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 			return;
 		}
 		const int64 PriorIncarnation = ThirdIncarnation > 0 ? ThirdIncarnation : SecondIncarnation;
-		if (PreviousIncarnation < SecondIncarnation || PreviousIncarnation > PriorIncarnation || !FMath::IsNearlyEqual(PresentedX, TransferX) || !FMath::IsNearlyEqual(InstigatorX, TransferredInstigatorX) || bLocallyOwned != bNewOwner || Actor->IsCurrentPoolAction(PriorIncarnation, ConnectionOwner) || Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner) != bNewOwner)
+		if (PreviousIncarnation < SecondIncarnation || PreviousIncarnation > PriorIncarnation || !FMath::IsNearlyEqual(PresentedX, TransferX) || !FMath::IsNearlyEqual(InstigatorX, TransferredInstigatorX) || bLocallyOwned != bNewOwner || (bDormantIdle && !bSameReplica) || Actor->IsCurrentPoolAction(PriorIncarnation, ConnectionOwner) || Actor->IsCurrentPoolAction(Incarnation, ConnectionOwner) != bNewOwner)
 		{
 			Fail(TEXT("Owner/instigator transfer did not converge or permitted a stale owner action"));
 			return;
@@ -340,34 +428,14 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 			Fail(TEXT("Initial remote presentation or owner validation mismatch"));
 			return;
 		}
-		UActorPoolSubsystem* Service = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
-		if (!Service || Service->Release(Lease, EActorPoolReleaseReason::Completed) != EActorPoolReleaseResult::Released)
-		{
-			Fail(TEXT("Initial release failed"));
-			return;
-		}
-
-		if (bDormantIdle && Actor->NetDormancy != DORM_DormantAll)
-		{
-			Fail(TEXT("Rapid reuse did not begin from an actor requesting dormancy"));
-			return;
-		}
 		bFirstObserved = true;
-		FActorPoolAcquireParams Params;
-		Params.Owner = &ConnectionOwner;
-		Params.Instigator = FirstInstigator.Get();
-		Params.Transform.SetLocation(FVector(SecondX, 0.0, 0.0));
-		const FActorPoolAcquireResult Next = Service->Acquire(Pool, Params);
-		if (!Next.Succeeded() || Next.Actor != Actor.Get())
+		if (bTestMotion)
 		{
-			Fail(TEXT("Second lease failed to reuse the physical actor"));
-			return;
+			PublishFixtureMotion(MotionX);
 		}
-		Lease = Next.Handle;
-		SecondIncarnation = Actor->GetPoolIncarnation();
-		if (SecondIncarnation <= FirstIncarnation)
+		else
 		{
-			Fail(TEXT("Network incarnation failed to advance"));
+			StartSecondLease(ConnectionOwner);
 		}
 		return;
 	}

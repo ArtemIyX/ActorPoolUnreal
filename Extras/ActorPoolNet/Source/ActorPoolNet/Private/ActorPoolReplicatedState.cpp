@@ -32,3 +32,37 @@ bool FActorPoolReplicatedState::CanReplace(const FActorPoolReplicatedState& Curr
 {
 	return IsValidSnapshot() && (Incarnation > Current.Incarnation || (Incarnation == Current.Incarnation && Current.bActive && !bActive));
 }
+
+bool FActorPoolReplicatedMotion::NetSerialize(FArchive& Ar, UPackageMap*, bool& bSuccess)
+{
+	FActorPoolReplicatedMotion Snapshot = Ar.IsSaving() ? *this : FActorPoolReplicatedMotion{};
+	Ar << Snapshot.Incarnation;
+	Ar << Snapshot.Sequence;
+	const bool bEmpty = Snapshot.Incarnation == 0 && Snapshot.Sequence == 0;
+	if (!bEmpty)
+	{
+		Ar << Snapshot.Transform;
+	}
+
+	bSuccess = !Ar.IsError() && (bEmpty || Snapshot.IsValidSnapshot());
+	if (Ar.IsLoading() && bSuccess)
+	{
+		*this = Snapshot;
+	}
+	return true;
+}
+
+bool FActorPoolReplicatedMotion::IsValidSnapshot() const
+{
+	return Incarnation > 0 && Sequence > 0 && !Transform.ContainsNaN() && Transform.IsRotationNormalized();
+}
+
+bool FActorPoolReplicatedMotion::CanReplace(const FActorPoolReplicatedMotion& Current) const
+{
+	return IsValidSnapshot() && (Incarnation > Current.Incarnation || (Incarnation == Current.Incarnation && Sequence > Current.Sequence));
+}
+
+bool FActorPoolReplicatedMotion::CanApplyTo(const FActorPoolReplicatedState& Lifetime, int64 LastAppliedSequence) const
+{
+	return IsValidSnapshot() && Lifetime.bActive && Incarnation == Lifetime.Incarnation && Sequence > LastAppliedSequence;
+}

@@ -25,6 +25,10 @@ public:
 	// Obtain Requester from authenticated server-side owning context. Validate action permissions separately.
 	bool IsCurrentPoolAction(int64 Incarnation, const APlayerController& Requester);
 
+	// Validate the current lease before moving the authoritative actor and publishing its pose.
+	UFUNCTION(BlueprintCallable, Category = "Actor Pool|Networking")
+	bool SetVersionedPoolTransform(int64 Incarnation, const FTransform& Transform);
+
 	UFUNCTION(BlueprintPure, Category = "Actor Pool|Networking")
 	int64 GetPoolIncarnation() const;
 
@@ -38,6 +42,9 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
+	UPROPERTY(EditDefaultsOnly, Category = "Actor Pool|Networking")
+	bool bEnableVersionedMotion = false;
+
 	virtual void PostNetInit() override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -62,16 +69,27 @@ private:
 	UFUNCTION()
 	void OnRep_PoolLifetime();
 
+	UFUNCTION()
+	void OnRep_PoolMotion();
+
 	bool CanChangePoolLifetime() const;
+	bool HasActivePoolIncarnation(int64 Incarnation) const;
+	void ApplyCurrentPoolMotion(const FActorPoolReplicatedState& Snapshot);
 	void QuiescePoolPresentation();
 
 	UPROPERTY(ReplicatedUsing = OnRep_PoolLifetime)
 	FActorPoolReplicatedState PoolLifetime;
 
+	UPROPERTY(ReplicatedUsing = OnRep_PoolMotion)
+	FActorPoolReplicatedMotion PoolMotion;
+
 	FActorPoolReplicatedState LatestReceived;
+	FActorPoolReplicatedMotion LatestReceivedMotion;
 	int64 PresentedIncarnation = 0;
+	int64 PresentedMotionSequence = 0;
 	int32 PreparedPayloadId = 0;
 	bool bPreparingPayload = false;
+	bool bUpdatingAuthorityMotion = false;
 	bool bEndingPoolPresentation = false;
 	bool bUpdatingPoolPresentation = false;
 };

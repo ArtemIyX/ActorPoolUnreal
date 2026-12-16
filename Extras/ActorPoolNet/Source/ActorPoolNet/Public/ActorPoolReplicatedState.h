@@ -27,7 +27,36 @@ struct ACTORPOOLNET_API FActorPoolReplicatedState
 	bool CanReplace(const FActorPoolReplicatedState& Current) const;
 };
 
-template<>
+USTRUCT()
+struct ACTORPOOLNET_API FActorPoolReplicatedMotion
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	int64 Incarnation = 0;
+
+	UPROPERTY()
+	int64 Sequence = 0;
+
+	UPROPERTY()
+	FTransform Transform = FTransform::Identity;
+
+	bool NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bSuccess);
+	bool IsValidSnapshot() const;
+	bool CanReplace(const FActorPoolReplicatedMotion& Current) const;
+	bool CanApplyTo(const FActorPoolReplicatedState& Lifetime, int64 LastAppliedSequence) const;
+};
+
+template <>
+struct TStructOpsTypeTraits<FActorPoolReplicatedMotion> : public TStructOpsTypeTraitsBase2<FActorPoolReplicatedMotion>
+{
+	enum
+	{
+		WithNetSerializer = true
+	};
+};
+
+template <>
 struct TStructOpsTypeTraits<FActorPoolReplicatedState> : public TStructOpsTypeTraitsBase2<FActorPoolReplicatedState>
 {
 	enum

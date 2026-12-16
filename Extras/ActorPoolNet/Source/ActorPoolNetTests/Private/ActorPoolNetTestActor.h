@@ -4,7 +4,7 @@
 #include "ActorPoolNetTestActor.generated.h"
 
 UCLASS()
-class AActorPoolNetTestActor final : public APooledReplicatedActor
+class AActorPoolNetTestActor : public APooledReplicatedActor
 {
 	GENERATED_BODY()
 
@@ -17,4 +17,13 @@ public:
 
 private:
 	TWeakObjectPtr<const AActor> ExcludedViewer;
+};
+
+UCLASS()
+class AActorPoolMotionTestActor final : public AActorPoolNetTestActor
+{
+	GENERATED_BODY()
+
+public:
+	AActorPoolMotionTestActor();
 };

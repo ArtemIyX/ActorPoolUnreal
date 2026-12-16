@@ -81,4 +81,53 @@ bool FActorPoolLifetimeWireTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPoolMotionOrderTest, "ActorPool.Net.Motion.Order",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FActorPoolMotionOrderTest::RunTest(const FString&)
+{
+	FActorPoolReplicatedState Lifetime;
+	Lifetime.Incarnation = 12;
+	Lifetime.bActive = true;
+
+	FActorPoolReplicatedMotion Stale;
+	Stale.Incarnation = 11;
+	Stale.Sequence = 999;
+	Stale.Transform.SetLocation(FVector(9.0, 0.0, 0.0));
+	TestFalse(TEXT("Delayed old-incarnation motion cannot move the reused replica"), Stale.CanApplyTo(Lifetime, 0));
+
+	FActorPoolReplicatedMotion Current;
+	Current.Incarnation = 12;
+	Current.Sequence = 1;
+	Current.Transform.SetLocation(FVector(120.0, 0.0, 0.0));
+	TestTrue(TEXT("A new incarnation starts its own sequence"), Current.CanReplace(Stale));
+	TestFalse(TEXT("Old incarnation cannot supersede the latest mailbox"), Stale.CanReplace(Current));
+	TestTrue(TEXT("Matching active snapshot may apply"), Current.CanApplyTo(Lifetime, 0));
+	TestFalse(TEXT("A duplicate motion sequence may not apply twice"), Current.CanApplyTo(Lifetime, 1));
+	TestFalse(TEXT("A lower sequence cannot move a current incarnation backwards"), Current.CanApplyTo(Lifetime, 2));
+
+	FActorPoolReplicatedMotion Future = Current;
+	Future.Incarnation = 13;
+	TestTrue(TEXT("Motion may arrive before its lifetime snapshot"), Future.CanReplace(Current));
+	TestFalse(TEXT("Future movement is gated until its lifetime snapshot arrives"), Future.CanApplyTo(Lifetime, 0));
+	Lifetime.bActive = false;
+	TestFalse(TEXT("Inactive replicas stay gated"), Current.CanApplyTo(Lifetime, 0));
+	Lifetime.Incarnation = 13;
+	Lifetime.bActive = true;
+	TestTrue(TEXT("Previously received motion applies once the matching lifetime is active"), Future.CanApplyTo(Lifetime, 0));
+
+	FBitWriter Writer(4096, false);
+	bool bSuccess = false;
+	Future.NetSerialize(Writer, nullptr, bSuccess);
+	TestTrue(TEXT("A motion snapshot serializes"), bSuccess);
+	FBitReader Reader(Writer.GetData(), Writer.GetNumBits());
+	FActorPoolReplicatedMotion Received;
+	Received.NetSerialize(Reader, nullptr, bSuccess);
+	TestTrue(TEXT("A motion snapshot deserializes"), bSuccess);
+	TestEqual(TEXT("Wire motion incarnation"), Received.Incarnation, Future.Incarnation);
+	TestEqual(TEXT("Wire motion ordering token"), Received.Sequence, Future.Sequence);
+	TestTrue(TEXT("Wire transform"), Received.Transform.Equals(Future.Transform));
+	return true;
+}
+
 #endif
