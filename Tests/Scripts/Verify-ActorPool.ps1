@@ -17,12 +17,17 @@ param(
 
 	[string] $OutputRoot = (Join-Path ([System.IO.Path]::GetTempPath()) 'ActorPoolVerification'),
 	[switch] $Package,
+	[switch] $VerifyExamples,
+	[switch] $NoUnity,
 	[switch] $SkipAutomation,
 	[switch] $KeepFixture
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($VerifyExamples -and (-not $Package -or $Project)) {
+	throw 'Verifying examples requires packaging the isolated temporary host.'
+}
 
 $PluginRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $PluginSource) {
@@ -44,10 +49,18 @@ function Invoke-Unreal {
 
 	Write-Host "Running $Executable $($Arguments -join ' ')"
 	$StartInfo = [System.Diagnostics.ProcessStartInfo]::new()
-	$StartInfo.FileName = Join-Path ([System.Environment]::SystemDirectory) 'cmd.exe'
+	$SystemDirectory = [System.Environment]::SystemDirectory
+	$StartInfo.FileName = Join-Path $SystemDirectory 'cmd.exe'
 	$StartInfo.UseShellExecute = $false
 	$StartInfo.CreateNoWindow = $true
-	$QuotedArguments = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+	if (-not $StartInfo.EnvironmentVariables['ComSpec']) {
+		$StartInfo.EnvironmentVariables['ComSpec'] = $StartInfo.FileName
+	}
+	if (-not $StartInfo.EnvironmentVariables['SystemRoot']) {
+		$StartInfo.EnvironmentVariables['SystemRoot'] = Split-Path -Parent $SystemDirectory
+	}
+	$StartInfo.EnvironmentVariables['Path'] = $SystemDirectory + ';' + $StartInfo.EnvironmentVariables['Path']
+	$QuotedArguments = ($Arguments | ForEach-Object { '"' + ($_ -replace '(\\*)"', '$1$1\"') + '"' }) -join ' '
 	$StartInfo.Arguments = '/d /v:off /s /c ""' + $Executable + '" ' + $QuotedArguments + '"'
 	$Process = [System.Diagnostics.Process]::Start($StartInfo)
 	try {
@@ -181,6 +194,20 @@ public class ActorPoolHostEditorTarget : TargetRules
 				Copy-Item -LiteralPath $Source -Destination $InstalledPlugin -Recurse
 			}
 		}
+		if ($VerifyExamples) {
+			foreach ($Asset in @('BP_PooledTrigger', 'DA_PooledTrigger_Local', 'DA_PooledTrigger_ServerOnly')) {
+				if (-not (Test-Path -LiteralPath (Join-Path $InstalledPlugin "Content/Examples/$Asset.uasset") -PathType Leaf)) {
+					throw "Missing ActorPool sample package $Asset.uasset"
+				}
+			}
+			$FixtureModule = Join-Path $Fixture 'Source/ActorPoolHost'
+			Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Fixtures/ActorPoolExampleProbe.cpp.in') -Destination (Join-Path $FixtureModule 'ActorPoolExampleProbe.cpp')
+			$BuildRulesPath = Join-Path $FixtureModule 'ActorPoolHost.Build.cs'
+			$BuildRules = Get-Content -LiteralPath $BuildRulesPath -Raw
+			$BuildRules = $BuildRules.Replace('PrivateDependencyModuleNames.Add("Core");',
+				'PrivateDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "ActorPool" });')
+			Set-Content -LiteralPath $BuildRulesPath -Value $BuildRules -Encoding ASCII
+		}
 		$Project = Join-Path $Fixture 'ActorPoolHost.uproject'
 		$EditorTarget = 'ActorPoolHostEditor'
 		if ($Companion.Count -gt 0) {
@@ -213,9 +240,12 @@ public class ActorPoolHostEditorTarget : TargetRules
 		}
 	}
 
+	$BuildOptions = @('-Unattended', '-NoHotReloadFromIDE', '-WaitMutex')
+	if ($NoUnity) {
+		$BuildOptions += '-DisableUnity'
+	}
 	$BuildLog = Join-Path $Run 'build.log'
-	Invoke-Unreal $Build @($EditorTarget, 'Win64', 'Development', "-Project=$Project",
-		"-Log=$BuildLog", '-Unattended', '-NoHotReloadFromIDE', '-WaitMutex')
+	Invoke-Unreal $Build (@($EditorTarget, 'Win64', 'Development', "-Project=$Project", "-Log=$BuildLog") + $BuildOptions)
 
 	if ($SkipAutomation -and -not $Package) {
 		return
@@ -254,11 +284,18 @@ public class ActorPoolHostEditorTarget : TargetRules
 		foreach ($Configuration in @('Development', 'Shipping')) {
 			$Stage = Join-Path $Run "package-$Configuration"
 			$GameBuildLog = Join-Path $Run "build-$Configuration.log"
-			Invoke-Unreal $Build @('ActorPoolHost', 'Win64', $Configuration, "-Project=$Project",
-				"-Log=$GameBuildLog", '-Unattended', '-NoHotReloadFromIDE', '-WaitMutex')
-			Invoke-Unreal $AutomationTool @('BuildCookRun', "-project=$Project", '-platform=Win64',
+			Invoke-Unreal $Build (@('ActorPoolHost', 'Win64', $Configuration, "-Project=$Project", "-Log=$GameBuildLog") + $BuildOptions)
+			$CookArguments = @('BuildCookRun', "-project=$Project", '-platform=Win64',
 				"-clientconfig=$Configuration", '-skipbuild', '-nocompileeditor', '-cook', '-stage', '-pak', '-archive',
 				"-archivedirectory=$Stage", '-map=/Engine/Maps/Entry', '-unattended', '-nop4', '-nullrhi', '-WaitForUATMutex')
+			if ($VerifyExamples) {
+				$CookDirectory = (Join-Path $InstalledPlugin 'Content/Examples').Replace('\', '/')
+				if ($CookDirectory -match '\s') {
+					$CookDirectory = '"' + $CookDirectory + '"'
+				}
+				$CookArguments += "-AdditionalCookerOptions=-CookDir=$CookDirectory -Unattended"
+			}
+			Invoke-Unreal $AutomationTool $CookArguments
 			$Receipts = @(Get-ChildItem -LiteralPath (Join-Path $Fixture 'Binaries/Win64') -Filter '*.target' |
 				Where-Object { (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).Configuration -eq $Configuration -and $_.BaseName -notlike '*Editor*' })
 			if ($Receipts.Count -eq 0) {
@@ -286,6 +323,20 @@ public class ActorPoolHostEditorTarget : TargetRules
 				if (-not (Select-String -LiteralPath $SmokeLog -Quiet -SimpleMatch "TestExit: $InitMessage") -or
 					-not (Select-String -LiteralPath $SmokeLog -Quiet -SimpleMatch 'Mounting Project plugin ActorPool')) {
 					throw "Packaged game did not confirm startup with ActorPool. Log: $SmokeLog"
+				}
+				if ($VerifyExamples) {
+					$ExampleLog = Join-Path $Run 'packaged-examples.log'
+					$ExampleArgs = @(
+						'/ActorPool/Examples/BP_PooledTrigger.BP_PooledTrigger_C',
+						'/ActorPool/Examples/DA_PooledTrigger_Local.DA_PooledTrigger_Local',
+						'/ActorPool/Examples/DA_PooledTrigger_ServerOnly.DA_PooledTrigger_ServerOnly'
+					)
+					Invoke-HeadlessUnreal $Executables[0].FullName @('-Unattended', '-NullRHI', '-NoSound', '-NoSplash',
+						"-ExecCmds=ActorPool.VerifyExamples $($ExampleArgs -join ' ')",
+						'-TestExit=ActorPool sample verification finished', "-AbsLog=$ExampleLog") $ExampleLog
+					if (-not (Select-String -LiteralPath $ExampleLog -Quiet -SimpleMatch 'ActorPool sample assets and lifecycle verified')) {
+						throw "Packaged game failed to load and exercise sample assets. Log: $ExampleLog"
+					}
 				}
 			}
 		}
