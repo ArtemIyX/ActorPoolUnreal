@@ -1,0 +1,15 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Actor Pool Inspector",
+	"Description": "Optional PIE pool diagnostics and maintenance tab",
+	"Category": "Developer",
+	"CanContainContent": false,
+	"EnabledByDefault": false,
+	"Plugins": [
+		{ "Name": "ActorPool", "Enabled": true },
+		{ "Name": "DataValidation", "Enabled": true }
+	],
+	"Modules": [{ "Name": "ActorPoolEditor", "Type": "Editor", "LoadingPhase": "PostEngineInit" }]
+}
