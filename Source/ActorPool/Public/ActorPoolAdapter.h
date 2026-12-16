@@ -31,6 +31,12 @@ public:
 		return EActorPoolStepResult::Unsupported;
 	}
 
+	// A validated acquire is about to set owner, instigator, and placement.
+	virtual EActorPoolStepResult BeforeAcquireMutation(AActor& Actor, const FActorPoolBlueprintContext& Context) const
+	{
+		return EActorPoolStepResult::Ok;
+	}
+
 	virtual EActorPoolStepResult Prepare(AActor& Actor, const FActorPoolBlueprintContext& Context) const
 	{
 		return EActorPoolStepResult::Ok;
@@ -48,6 +54,12 @@ public:
 
 	// DeferredFence is valid for Reset only. The actor remains unavailable until polled ready.
 	virtual EActorPoolStepResult Reset(AActor& Actor, const FActorPoolBlueprintContext& Context) const
+	{
+		return EActorPoolStepResult::Ok;
+	}
+
+	// The synchronous reset has completed all core ownership and baseline changes.
+	virtual EActorPoolStepResult AfterReset(AActor& Actor, const FActorPoolBlueprintContext& Context) const
 	{
 		return EActorPoolStepResult::Ok;
 	}

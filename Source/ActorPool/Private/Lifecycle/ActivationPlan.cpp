@@ -222,11 +222,26 @@ namespace ActorPool::Lifecycle
 			}
 		}
 
-		if (Context.Transform.ContainsNaN() || !Context.Transform.IsRotationNormalized()
-			|| (Context.Owner && (!IsValid(Context.Owner.Get()) || Context.Owner->GetWorld() != Actor.GetWorld()))
-			|| (Context.Instigator && (!IsValid(Context.Instigator.Get()) || Context.Instigator->GetWorld() != Actor.GetWorld())))
+		const auto HasValidOwnership = [&Actor, &Context]() {
+			return (!Context.Owner || (IsValid(Context.Owner.Get()) && Context.Owner->GetWorld() == Actor.GetWorld()))
+				&& (!Context.Instigator || (IsValid(Context.Instigator.Get()) && Context.Instigator->GetWorld() == Actor.GetWorld()));
+		};
+		if (Context.Transform.ContainsNaN() || !Context.Transform.IsRotationNormalized() || !HasValidOwnership())
 		{
 			return EActorPoolStepResult::PlacementFailed;
+		}
+
+		if (Adapter)
+		{
+			const EActorPoolStepResult Result = ResultAfter(Actor, IsCurrent, Adapter->BeforeAcquireMutation(Actor, Context));
+			if (Result != EActorPoolStepResult::Ok)
+			{
+				return Result == EActorPoolStepResult::PlacementFailed ? EActorPoolStepResult::PlacementMutated : Result;
+			}
+			if (!HasValidOwnership())
+			{
+				return EActorPoolStepResult::PlacementMutated;
+			}
 		}
 
 		Actor.SetOwner(Context.Owner.Get());
@@ -361,7 +376,16 @@ namespace ActorPool::Lifecycle
 		}
 		Actor.SetInstigator(nullptr);
 		const EActorPoolStepResult Basic = SetBasicState(Actor, false, IsCurrent);
-		return Basic == EActorPoolStepResult::Ok ? ResetResult : Basic;
+		if (Basic != EActorPoolStepResult::Ok)
+		{
+			return Basic;
+		}
+		if (ResetResult != EActorPoolStepResult::Ok || !Adapter)
+		{
+			return ResetResult;
+		}
+		const EActorPoolStepResult Result = ResultAfter(Actor, IsCurrent, Adapter->AfterReset(Actor, Context));
+		return Result == EActorPoolStepResult::DeferredFence ? EActorPoolStepResult::Failed : Result;
 	}
 
 	EActorPoolStepResult FActivationPlan::Retire(AActor& Actor, const FActorPoolBlueprintContext& Context, TFunctionRef<bool()> IsCurrent) const
