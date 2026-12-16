@@ -1,24 +1,31 @@
 // Copyright (c) 2025 Artem Podorozhko. Licensed under MIT.
 #include "ActorPoolCore/PoolStorage.h"
 
+#include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <memory>
 #include <new>
 #include <random>
+#include <span>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace
 {
 	std::size_t Allocations = 0;
-	unsigned int Seed = 0;
-	unsigned int Step = 0;
 
 	void Require(bool Condition, const char* Expression, int Line)
 	{
 		if (!Condition)
 		{
-			std::fprintf(stderr, "Line %d, seed %u, step %u: %s\n", Line, Seed, Step, Expression);
+			std::fprintf(stderr, "Line %d: %s\n", Line, Expression);
 			std::abort();
 		}
 	}
@@ -243,36 +250,65 @@ namespace
 		REQUIRE(Pool.Validate());
 	}
 
-	void RunModel(unsigned int InSeed)
+	constexpr FSlotIndex ModelSlots = 37;
+	constexpr std::uint32_t ModelOperations = 9;
+	constexpr std::size_t ModelSteps = 10000;
+
+	struct FModelStep
 	{
-		constexpr FSlotIndex Slots = 37;
-		FSlotStorage Pool(Slots);
-		REQUIRE(Pool.Reserve(Slots));
-		std::array<ESlotState, Slots> States{};
-		std::array<FLease, Slots> Leases{};
-		std::mt19937 Random(InSeed);
-		for (Step = 0; Step < 10000; ++Step)
+		FSlotIndex Slot;
+		std::uint32_t Operation;
+		std::uint32_t FirstRoll;
+		std::uint32_t SecondRoll;
+	};
+
+	struct FModelFailure
+	{
+		std::size_t Step = 0;
+		int Line = 0;
+		const char* Expression = nullptr;
+	};
+
+#define MODEL_REQUIRE(Expression)                   \
+	do                                              \
+	{                                               \
+		if (!(Expression))                          \
+		{                                           \
+			return { Step, __LINE__, #Expression }; \
+		}                                           \
+	}                                               \
+	while (false)
+
+	FModelFailure ReplayModel(std::span<const FModelStep> Trace)
+	{
+
+		FSlotStorage Pool(ModelSlots);
+		REQUIRE(Pool.Reserve(ModelSlots));
+		std::array<ESlotState, ModelSlots> States{};
+		std::array<FLease, ModelSlots> Leases{};
+		for (std::size_t Step = 0; Step < Trace.size(); ++Step)
 		{
-			auto Index = static_cast<FSlotIndex>(Random() % Slots);
-			switch (Random() % 9)
+			const FModelStep& Input = Trace[Step];
+			FSlotIndex Index = Input.Slot;
+			switch (Input.Operation)
 			{
 				case 0:
 					if (Pool.BeginCreate(Index) == EResult::Ok)
 					{
-						REQUIRE(States[Index] == ESlotState::Vacant);
+						MODEL_REQUIRE(States[Index] == ESlotState::Vacant);
 						States[Index] = ESlotState::Creating;
 					}
 					else
 					{
-						REQUIRE(std::count(States.begin(), States.end(), ESlotState::Vacant) == 0);
+						MODEL_REQUIRE(std::count(States.begin(), States.end(), ESlotState::Vacant) == 0);
 					}
 					break;
 				case 1:
 					if (States[Index] == ESlotState::Creating)
 					{
-						const bool Created = (Random() % 3) != 0;
-						const bool Reusable = (Random() % 3) != 0;
-						REQUIRE(Pool.FinishCreate(Index, Created, Reusable) == EResult::Ok);
+						const bool Created = (Input.FirstRoll % 3) != 0;
+						const bool Reusable = (Input.SecondRoll % 3) != 0;
+						MODEL_REQUIRE(Pool.FinishCreate(Index, Created, Reusable) == EResult::Ok);
 						States[Index] = Created ? (Reusable ? ESlotState::Free : ESlotState::Retiring) : ESlotState::Vacant;
 					}
 					break;
@@ -282,29 +318,29 @@ namespace
 					if (Pool.BeginAcquire(Lease) == EResult::Ok)
 					{
 						Index = Lease.Slot;
-						REQUIRE(States[Index] == ESlotState::Free);
-						REQUIRE(!Pool.Resolve(Leases[Index]));
-						REQUIRE(Lease.Generation > Leases[Index].Generation);
+						MODEL_REQUIRE(States[Index] == ESlotState::Free);
+						MODEL_REQUIRE(!Pool.Resolve(Leases[Index]));
+						MODEL_REQUIRE(Lease.Generation > Leases[Index].Generation);
 						States[Index] = ESlotState::Preparing;
 						Leases[Index] = Lease;
 					}
 					else
 					{
-						REQUIRE(std::count(States.begin(), States.end(), ESlotState::Free) == 0);
+						MODEL_REQUIRE(std::count(States.begin(), States.end(), ESlotState::Free) == 0);
 					}
 					break;
 				}
 				case 3:
 					if (States[Index] == ESlotState::Preparing)
 					{
-						if ((Random() % 3) == 0)
+						if ((Input.FirstRoll % 3) == 0)
 						{
-							REQUIRE(Pool.AbortAcquire(Leases[Index], true) == EResult::Ok);
+							MODEL_REQUIRE(Pool.AbortAcquire(Leases[Index], true) == EResult::Ok);
 							States[Index] = ESlotState::Free;
 						}
 						else
 						{
-							REQUIRE(Pool.CommitAcquire(Leases[Index]) == EResult::Ok);
+							MODEL_REQUIRE(Pool.CommitAcquire(Leases[Index]) == EResult::Ok);
 							States[Index] = ESlotState::Active;
 						}
 					}
@@ -312,52 +348,163 @@ namespace
 				case 4:
 					if (States[Index] == ESlotState::Active)
 					{
-						REQUIRE(Pool.BeginRelease(Leases[Index]) == EResult::Ok);
+						MODEL_REQUIRE(Pool.BeginRelease(Leases[Index]) == EResult::Ok);
 						States[Index] = ESlotState::Releasing;
 					}
 					else
 					{
-						REQUIRE(Pool.BeginRelease(Leases[Index]) != EResult::Ok);
+						MODEL_REQUIRE(Pool.BeginRelease(Leases[Index]) != EResult::Ok);
 					}
 					break;
 				case 5:
 					if (States[Index] == ESlotState::Releasing)
 					{
-						const ESlotState Destination = Random() % 2 == 0 ? ESlotState::Free : ESlotState::Quarantined;
-						REQUIRE(Pool.FinishRelease(Leases[Index], Destination) == EResult::Ok);
+						const ESlotState Destination = Input.FirstRoll % 2 == 0 ? ESlotState::Free : ESlotState::Quarantined;
+						MODEL_REQUIRE(Pool.FinishRelease(Leases[Index], Destination) == EResult::Ok);
 						States[Index] = Destination;
 					}
 					break;
 				case 6:
 					if (States[Index] == ESlotState::Quarantined)
 					{
-						REQUIRE(Pool.FinishQuarantine(Leases[Index], true) == EResult::Ok);
+						MODEL_REQUIRE(Pool.FinishQuarantine(Leases[Index], true) == EResult::Ok);
 						States[Index] = ESlotState::Free;
 					}
 					break;
 				case 7:
 					if (States[Index] != ESlotState::Vacant)
 					{
-						REQUIRE(Pool.Retire(Index) == EResult::Ok);
+						MODEL_REQUIRE(Pool.Retire(Index) == EResult::Ok);
 						States[Index] = ESlotState::Retiring;
 					}
 					break;
 				case 8:
 					if (States[Index] == ESlotState::Retiring)
 					{
-						REQUIRE(Pool.ConfirmRemoved(Index) == EResult::Ok);
+						MODEL_REQUIRE(Pool.ConfirmRemoved(Index) == EResult::Ok);
 						States[Index] = ESlotState::Vacant;
 					}
 					break;
 			}
 
-			REQUIRE(Pool.Validate());
-			for (FSlotIndex Slot = 0; Slot < Slots; ++Slot)
+			MODEL_REQUIRE(Pool.Validate());
+			for (FSlotIndex Slot = 0; Slot < ModelSlots; ++Slot)
 			{
-				REQUIRE(Pool.GetState(Slot) == States[Slot]);
-				REQUIRE(Pool.Resolve(Leases[Slot]) == (States[Slot] == ESlotState::Active));
+				MODEL_REQUIRE(Pool.GetState(Slot) == States[Slot]);
+				MODEL_REQUIRE(Pool.Resolve(Leases[Slot]) == (States[Slot] == ESlotState::Active));
 			}
 		}
+		return {};
+	}
+
+#undef MODEL_REQUIRE
+
+	std::vector<FModelStep> MinimizeModel(std::span<const FModelStep> FailedTrace, FModelFailure Failure)
+	{
+		std::vector<FModelStep> Trace(FailedTrace.begin(), FailedTrace.begin() + Failure.Step + 1);
+		std::size_t Chunk = std::max<std::size_t>(1, Trace.size() / 2);
+		while (!Trace.empty())
+		{
+			bool Removed = false;
+			for (std::size_t Start = 0; Start < Trace.size(); Start += Chunk)
+			{
+				const std::size_t End = std::min(Start + Chunk, Trace.size());
+				std::vector<FModelStep> Candidate = Trace;
+				Candidate.erase(Candidate.begin() + Start, Candidate.begin() + End);
+				const FModelFailure CandidateFailure = ReplayModel(Candidate);
+				if (CandidateFailure.Line == Failure.Line)
+				{
+					Candidate.resize(CandidateFailure.Step + 1);
+					Trace = std::move(Candidate);
+					Removed = true;
+					break;
+				}
+			}
+			if (!Removed)
+			{
+				if (Chunk == 1)
+				{
+					break;
+				}
+				Chunk /= 2;
+			}
+		}
+		return Trace;
+	}
+
+	bool RunSeed(unsigned int Seed)
+	{
+		std::mt19937 Random(Seed);
+		std::vector<FModelStep> Trace;
+		Trace.reserve(ModelSteps);
+		for (std::size_t Step = 0; Step < ModelSteps; ++Step)
+		{
+			Trace.push_back({ static_cast<FSlotIndex>(Random() % ModelSlots),
+				static_cast<std::uint32_t>(Random() % ModelOperations),
+				static_cast<std::uint32_t>(Random()), static_cast<std::uint32_t>(Random()) });
+		}
+
+		const FModelFailure Failure = ReplayModel(Trace);
+		if (!Failure.Expression)
+		{
+			return true;
+		}
+
+		std::fprintf(stderr, "Line %d, seed %u, step %zu: %s\n", Failure.Line, Seed, Failure.Step, Failure.Expression);
+		const std::vector<FModelStep> Reduced = MinimizeModel(Trace, Failure);
+		std::fprintf(stderr, "Minimized replay trace (%zu operations; save the rows for --replay):\n", Reduced.size());
+		for (const FModelStep& Step : Reduced)
+		{
+			std::fprintf(stderr, "%u %u %u %u\n", Step.Slot, Step.Operation, Step.FirstRoll, Step.SecondRoll);
+		}
+		return false;
+	}
+
+	bool ParseUnsigned(std::string_view Text, std::uint32_t& Value)
+	{
+		const auto Parsed = std::from_chars(Text.data(), Text.data() + Text.size(), Value);
+		return Parsed.ec == std::errc{} && Parsed.ptr == Text.data() + Text.size();
+	}
+
+	int RunReplay(const char* Path)
+	{
+		std::ifstream Input(Path);
+		if (!Input)
+		{
+			std::fprintf(stderr, "Cannot read model trace: %s\n", Path);
+			return EXIT_FAILURE;
+		}
+		std::vector<FModelStep> Trace;
+		for (std::string Line; std::getline(Input, Line);)
+		{
+			std::istringstream Row(Line);
+			const auto ReadField = [&Row](std::uint32_t& Field) {
+				std::string Token;
+				return (Row >> Token) && ParseUnsigned(Token, Field);
+			};
+			FModelStep Step{};
+			char Extra;
+			if (!ReadField(Step.Slot) || !ReadField(Step.Operation) || !ReadField(Step.FirstRoll) || !ReadField(Step.SecondRoll)
+				|| (Row >> Extra) || Step.Slot >= ModelSlots || Step.Operation >= ModelOperations || Trace.size() >= ModelSteps)
+			{
+				std::fprintf(stderr, "Invalid model trace row %zu\n", Trace.size() + 1);
+				return EXIT_FAILURE;
+			}
+			Trace.push_back(Step);
+		}
+		if (Input.bad() || Trace.empty())
+		{
+			std::fputs("Missing or unreadable model trace rows\n", stderr);
+			return EXIT_FAILURE;
+		}
+		const FModelFailure Failure = ReplayModel(Trace);
+		if (Failure.Expression)
+		{
+			std::fprintf(stderr, "Line %d, replay step %zu: %s\n", Failure.Line, Failure.Step, Failure.Expression);
+			return EXIT_FAILURE;
+		}
+		std::printf("Model trace passed (%zu operations).\n", Trace.size());
+		return EXIT_SUCCESS;
 	}
 } // namespace
 
@@ -367,17 +514,37 @@ int main(int Argc, char** Argv)
 	TestAdmissionAndRollback();
 	TestAdmissionAcrossManyPools();
 	TestExhaustionAndReservedAllocations();
+	if (Argc == 3 && std::string_view(Argv[1]) == "--replay")
+	{
+		return RunReplay(Argv[2]);
+	}
 	if (Argc == 2)
 	{
-		Seed = static_cast<unsigned int>(std::strtoul(Argv[1], nullptr, 10));
-		RunModel(Seed);
+		std::uint32_t Seed = 0;
+		if (!ParseUnsigned(Argv[1], Seed))
+		{
+			std::fputs("Expected an unsigned decimal seed\n", stderr);
+			return EXIT_FAILURE;
+		}
+		if (!RunSeed(Seed))
+		{
+			return EXIT_FAILURE;
+		}
+	}
+	else if (Argc == 1)
+	{
+		for (unsigned int Seed = 0; Seed < 100; ++Seed)
+		{
+			if (!RunSeed(Seed))
+			{
+				return EXIT_FAILURE;
+			}
+		}
 	}
 	else
 	{
-		for (Seed = 0; Seed < 100; ++Seed)
-		{
-			RunModel(Seed);
-		}
+		std::fputs("Usage: ActorPoolNativeTests [seed | --replay trace-file]\n", stderr);
+		return EXIT_FAILURE;
 	}
 	std::printf("PoolStorage tests passed (slot index %zu bytes, lease %zu bytes).\n", sizeof(FSlotIndex), sizeof(FLease));
 }

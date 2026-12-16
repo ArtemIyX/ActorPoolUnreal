@@ -105,6 +105,8 @@ ctest --test-dir $ActorPoolPortableBuild -C Release --output-on-failure
 
 The measured CTest wall times were 1.34 seconds for Debug and 0.65 seconds for Release. MSBuild emitted its temporary-directory incremental-build warning. Both configurations built in the new output tree.
 
+The storage model runs 100 seeds with 10,000 operations per seed. Run `ActorPoolNativeTests.exe 26` to select an individual seed. If an assertion fails, the test logs the original seed and step, then removes operations until no single remaining operation can be removed while reproducing that assertion. Save the printed numeric rows to a file and run `ActorPoolNativeTests.exe --replay trace.txt` to replay it. An isolated fault reproduced a seed 26 failure with four operations instead of the original 66-operation prefix. Removing any one of the four made it pass. Latest Debug and Release each passed 4/4 (`APTraceff62d578`).
+
 ## Benchmarks
 
 The legacy `f74efd1` Development Editor run measured p50/p95 of 58.06/83.75 µs for native spawn/destroy, 2.34/3.25 µs for 1.x warm reuse, and 40.00/89.21 µs for 1.x cold prewarm. The legacy fixture uses the same sampling schedule and transforms with an `IPoolable` TargetPoint subclass. Its implementation order and reserve behavior differ from 2.0. Keep each run's native control with its results when comparing the two sessions. [Reproduction and 264 raw legacy samples](../Tests/Benchmarks/Legacy/README.md)
