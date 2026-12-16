@@ -455,7 +455,15 @@ namespace ActorPool::Lifecycle
 			const ECollisionEnabled::Type Collision = bActive ? Entry.Collision : ECollisionEnabled::NoCollision;
 			if (Component->BodyInstance.GetCollisionEnabled(false) != Collision)
 			{
-				Component->SetCollisionEnabled(Collision);
+				if (Collision == ECollisionEnabled::NoCollision && !Actor.GetActorEnableCollision())
+				{
+					// The component setter sees the owner's collision override and skips this change.
+					Component->BodyInstance.SetCollisionEnabled(Collision);
+				}
+				else
+				{
+					Component->SetCollisionEnabled(Collision);
+				}
 				if (!CanTouch(Actor, IsCurrent))
 				{
 					return EActorPoolStepResult::Invalidated;
