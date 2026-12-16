@@ -1,0 +1,16 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Actor Pool Networking",
+	"Description": "Optional authoritative actor pool lifetime protocol",
+	"Category": "Gameplay",
+	"CanContainContent": false,
+	"EnabledByDefault": false,
+	"IsExperimentalVersion": true,
+	"Plugins": [{ "Name": "ActorPool", "Enabled": true }],
+	"Modules": [
+		{ "Name": "ActorPoolNet", "Type": "Runtime", "LoadingPhase": "Default" },
+		{ "Name": "ActorPoolNetTests", "Type": "UncookedOnly", "LoadingPhase": "Default" }
+	]
+}
