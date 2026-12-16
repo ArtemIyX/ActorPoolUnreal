@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.20)
+project(ActorPoolNativeBenchmark LANGUAGES CXX)
+
+add_executable(ActorPoolNativeBenchmark PoolStorageBenchmark.cpp)
+target_compile_features(ActorPoolNativeBenchmark PRIVATE cxx_std_20)
+target_include_directories(ActorPoolNativeBenchmark PRIVATE "../../../Source/ActorPool/Public")
+if(MSVC)
+	target_compile_options(ActorPoolNativeBenchmark PRIVATE /W4 /WX)
+else()
+	target_compile_options(ActorPoolNativeBenchmark PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
