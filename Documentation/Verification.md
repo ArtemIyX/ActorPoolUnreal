@@ -26,6 +26,7 @@ The Unreal harness generates its project in a temporary directory. Unit fixtures
 | --- | --- | --- |
 | T15 | `SelfReleaseAndProviderDrain` | A self-release requested during prepare skips initialization and enable, runs reset once, and yields no active lease. |
 | T22 | `OverlapCallbacks` | Actual overlap callbacks observe the committed lease on enable and an invalidated lease on disable. Warm reuse at the same transform emits a new begin callback with a new generation. The Win64 non-unity run passed at `APOverlap/83972c97f43e4210b3d8a46fa67e6f6b/automation/index.json`. |
+| T23 | `LeaseVelocityAndFence`, `UnmanagedSimulationRejected` | A real Chaos body stops simulating and colliding before a managed readiness fence and reuses the same actor with cleared linear and angular velocity. SafeBasic rejects the unmanaged simulating actor. Both focused tests passed. |
 | T27 | `PauseAndDilation` | Real-time expiry proceeds on a paused world tick. Game-time expiry follows the resumed world clock and time dilation. |
 | T33 | `StreamedLevelRemoval` | Engine visibility transitions on an in-memory level invalidate scoped actors and leave the persistent pool usable. A cooked streaming map and seamless travel still need coverage. |
 | T35 | `BlueprintOnlyLifecycle`, `Examples.LoadAndReuse` | Blueprint event dispatch works in the generated fixture and after reloading the saved Blueprint and its Local and ServerOnly profiles. The saved actor resets and reuses, and the old lease stays invalid. |
