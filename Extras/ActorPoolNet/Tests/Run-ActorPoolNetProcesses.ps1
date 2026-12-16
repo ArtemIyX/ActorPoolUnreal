@@ -4,6 +4,8 @@ param(
 	[string] $EngineRoot,
 	[ValidateSet('Listen', 'Dedicated')]
 	[string[]] $Mode = @('Listen', 'Dedicated'),
+	[ValidateSet('Generic', 'Iris', 'ReplicationGraph')]
+	[string] $Backend = 'Generic',
 	[switch] $Relevancy,
 	[switch] $DormantIdle,
 	[switch] $VersionedMotion,
@@ -21,6 +23,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+if ($Backend -ne 'Generic' -and ($DormantIdle -or $Relevancy)) {
+	throw 'DormantIdle and the actor-level Relevancy fixture require the Generic backend.'
+}
 if ($PacketLagVarianceMs -gt 0 -and $PacketLagMs -eq 0) {
 	throw 'PacketLagVarianceMs requires nonzero PacketLagMs.'
 }
@@ -40,7 +45,16 @@ function Start-PoolPeer {
 	$Info.UseShellExecute = $false
 	$Info.CreateNoWindow = $true
 	$Options = @($Project) + $Arguments + @('-Unattended', '-NoP4', '-NullRHI', '-NoSound', '-NoSplash',
-		'-ExecCmds=t.MaxFPS 40', "-AbsLog=$Log")
+		'-ExecCmds=t.MaxFPS 40', "-AbsLog=$Log", "-ActorPoolExpectedBackend=$Backend")
+	if ($Backend -eq 'Iris') {
+		$Options += @('-EnablePlugins=Iris', '-UseIrisReplication=1')
+	}
+	else {
+		$Options += '-UseIrisReplication=0'
+		if ($Backend -eq 'ReplicationGraph') {
+			$Options += '-EnablePlugins=ReplicationGraph'
+		}
+	}
 	if ($Relevancy) {
 		$Options += '-ActorPoolTestRelevancy'
 	}
@@ -99,6 +113,18 @@ try {
 	if (-not (Test-Path -LiteralPath $Project -PathType Leaf)) {
 		throw "Missing synthesized project $Project"
 	}
+	if ($Backend -ne 'Generic') {
+		$Config = Join-Path (Split-Path -Parent $Project) 'Config'
+		$null = New-Item -ItemType Directory -Path $Config -Force
+		$Settings = if ($Backend -eq 'Iris') {
+			@('', '[SystemSettings]', 'net.SubObjects.DefaultUseSubObjectReplicationList=1')
+		}
+		else {
+			@('', '[/Script/OnlineSubsystemUtils.IpNetDriver]',
+				'ReplicationDriverClassName=/Script/ReplicationGraph.BasicReplicationGraph')
+		}
+		$Settings | Add-Content -LiteralPath (Join-Path $Config 'DefaultEngine.ini') -Encoding ASCII
+	}
 
 	foreach ($ServerMode in ($Mode | Select-Object -Unique)) {
 		$PortProbe = [System.Net.Sockets.UdpClient]::new(0)
@@ -145,8 +171,18 @@ try {
 			if ($Relevancy -and -not (Select-String -LiteralPath $ServerLog -Pattern 'ActorPoolNetProcess RELEVANCY_OBSERVED' -SimpleMatch -Quiet)) {
 				throw "Relevancy checkpoint missing in $ServerLog"
 			}
-			foreach ($LogPath in @($ServerLog, (Join-Path $Logs 'initial-client.log'),
-					(Join-Path $Logs 'late-client.log'), (Join-Path $Logs 'inactive-client.log'))) {
+			$ExpectedClientBackend = if ($Backend -eq 'ReplicationGraph') { 'Generic' } else { $Backend }
+			$PeerLogs = @(
+				@{ Path = $ServerLog; Marker = "ActorPoolNetProcess BACKEND Server $Backend" },
+				@{ Path = (Join-Path $Logs 'initial-client.log'); Marker = "ActorPoolNetProcess BACKEND Client $ExpectedClientBackend" },
+				@{ Path = (Join-Path $Logs 'late-client.log'); Marker = "ActorPoolNetProcess BACKEND Client $ExpectedClientBackend" },
+				@{ Path = (Join-Path $Logs 'inactive-client.log'); Marker = "ActorPoolNetProcess BACKEND Client $ExpectedClientBackend" }
+			)
+			foreach ($PeerLog in $PeerLogs) {
+				$LogPath = $PeerLog.Path
+				if (-not (Select-String -LiteralPath $LogPath -Pattern ($PeerLog.Marker + '\s*$') -Quiet)) {
+					throw "Actual backend identity was not verified in $LogPath"
+				}
 				if ($PacketLagMs -gt 0 -and -not (Select-String -LiteralPath $LogPath -Pattern "PktLag set to $PacketLagMs" -SimpleMatch -Quiet)) {
 					throw "Packet lag configuration unverified in $LogPath"
 				}
@@ -157,7 +193,7 @@ try {
 					throw "Packet loss configuration unverified in $LogPath"
 				}
 			}
-			Write-Host "$ServerMode separate-process replication passed. Logs: $Logs"
+			Write-Host "$ServerMode $Backend separate-process replication passed. Logs: $Logs"
 		}
 		finally {
 			foreach ($Peer in $Peers) {

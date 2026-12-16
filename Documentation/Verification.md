@@ -135,7 +135,7 @@ The native controls also shifted when CPU capture was active. These timings desc
 
 ## Network verification
 
-These suites used separate UE 5.7 generic listen and dedicated server processes with two or three remote clients. Evidence directories contain a server log and the individual client logs for each server mode.
+These suites used separate UE 5.7 listen and dedicated server processes with two or three remote clients. Evidence directories contain a server log and the individual client logs for each server mode.
 
 | Design case | Observation | Evidence |
 | --- | --- | --- |
@@ -144,11 +144,12 @@ These suites used separate UE 5.7 generic listen and dedicated server processes 
 | N04, N05, N14 | The opt-in Dormant Idle adapter delivered inactive state, reached server and client dormancy, and woke the retained replicas on reuse, including rapid reuse. | `APNet/cd4ca4f46c` |
 | N09 | Both remote observers received two ordered poses. The server rejected a stale request before it moved the reused actor. Awake and Dormant Idle passed at 60 ms lag and 5% loss. | `APNet/3270cdc71c`, `APNet/1abcd8cf26` |
 | N10 | The generic Awake registered subobject example gated a parent-first update, retained subobject identity through reuse, delivered a matching payload to a late joiner, and removed the replica on drain. | `APSubobject/923bde22d0` |
+| N12 | The Awake lifetime and versioned pose suite passed with Generic, Iris, and UE 5.7 `BasicReplicationGraph`. Every peer proved the active backend. Each backend passed both server modes at 60 ms lag, ±20 ms packet-lag variance, and 5% loss. Alternate backend runs covered reuse, owner transfer, late join, idle trim, disconnect, and drain. | `APNet/244b812033`, `APNet/f626c563f7`, `APNet/bfab813558` |
 | N11, N13 | The server-only actor was absent on both remotes. The server retained its lease after the owner disconnected, then drained and removed the remaining replica. A separate Dormant Idle run trimmed the free replica and kept the active actor's identity and pose. | `APNet/ad4ce07908`, `APNet/babdf1006b` |
 
 ## Qualification still required
 
 - **Core T01–T50.** Finish mapping the remaining cases to explicit assertions. The T40 zero-allocation result covers the warmed `ATargetPoint` path in Development Editor. The cooked timing comparison measures process-wide CPU capture. Wider rendered workloads still need qualification. The 30-minute T41 run covers transient world replacement and explicit GC.
-- **Network.** Replication Graph and Iris require separate N12 runs before either backend is claimed. N15 applies if the prediction extension ships.
+- **Network.** Alternate backend evidence covers the Awake path with the exact Basic Replication Graph setup and Iris default descriptors. Dormant Idle, actor-level relevancy, and the registered subobject example have Generic evidence. N15 applies if the prediction extension ships.
 - **Platforms and content.** UBT reported the required Linux SDK `v26_clang-20.1.8-rockylinux8` invalid. The installed engine also lacks Linux Development and Shipping target receipts and link objects. Verify representative 1.x project assets, rendered Niagara simulation, project AI, and interactive inspector behavior.
 - **Performance.** Measure end-to-end frame percentiles, allocations and retained memory under representative rendered and networked workloads before promoting the preview to a release claim.

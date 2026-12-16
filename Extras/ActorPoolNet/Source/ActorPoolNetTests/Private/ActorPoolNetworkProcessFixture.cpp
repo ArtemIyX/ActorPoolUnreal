@@ -7,6 +7,7 @@
 #include "Engine/NetConnection.h"
 #include "Engine/NetDriver.h"
 #include "Engine/NetworkObjectList.h"
+#include "Engine/ReplicationDriver.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
@@ -32,6 +33,40 @@ namespace
 		FParse::Value(FCommandLine::Get(), TEXT("ActorPoolPeer="), Peer);
 		return Peer;
 	}
+
+	bool VerifyFixtureBackend(const UNetDriver& Driver, bool bServer)
+	{
+		FString Expected(TEXT("Generic"));
+		FParse::Value(FCommandLine::Get(), TEXT("ActorPoolExpectedBackend="), Expected);
+		if (!bServer && Expected == TEXT("ReplicationGraph"))
+		{
+			// Replication Graph selects server replication. Its clients use the generic wire driver.
+			Expected = TEXT("Generic");
+		}
+
+		FString Actual(TEXT("Generic"));
+		if (Driver.IsUsingIrisReplication())
+		{
+			Actual = Driver.GetReplicationSystem() ? TEXT("Iris") : TEXT("UninitializedIris");
+		}
+		else if (const UReplicationDriver* ReplicationDriver = Driver.GetReplicationDriver())
+		{
+			const FString DriverClass = ReplicationDriver->GetClass()->GetPathName();
+			Actual = DriverClass == TEXT("/Script/ReplicationGraph.BasicReplicationGraph")
+				? FString(TEXT("ReplicationGraph"))
+				: DriverClass;
+		}
+
+		if (Actual != Expected || Driver.IsServer() != bServer)
+		{
+			UE_LOG(LogActorPoolNetProcess, Error, TEXT("ActorPoolNetProcess BACKEND_MISMATCH %s expected=%s actual=%s"),
+				bServer ? TEXT("Server") : TEXT("Client"), *Expected, *Actual);
+			return false;
+		}
+		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess BACKEND %s %s"),
+			bServer ? TEXT("Server") : TEXT("Client"), *Actual);
+		return true;
+	}
 } // namespace
 
 AActorPoolServerOnlyTestActor::AActorPoolServerOnlyTestActor()
@@ -55,6 +90,21 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 {
 	Super::PlayerTick(DeltaSeconds);
 	if (HasAuthority() || !IsLocalController())
+	{
+		return;
+	}
+
+	if (!bCheckedBackend)
+	{
+		const UNetDriver* Driver = GetWorld()->GetNetDriver();
+		if (!Driver)
+		{
+			return;
+		}
+		bCheckedBackend = true;
+		bBackendMatches = VerifyFixtureBackend(*Driver, false);
+	}
+	if (!bBackendMatches)
 	{
 		return;
 	}
@@ -205,6 +255,12 @@ void AActorPoolNetworkTestGameMode::StartPlay()
 	bTestRelevancy = FParse::Param(FCommandLine::Get(), TEXT("ActorPoolTestRelevancy"));
 	bDormantIdle = FParse::Param(FCommandLine::Get(), TEXT("ActorPoolTestDormant"));
 	bTestMotion = FParse::Param(FCommandLine::Get(), TEXT("ActorPoolTestVersionedMotion"));
+	const UNetDriver* Driver = GetWorld()->GetNetDriver();
+	if (!Driver || !VerifyFixtureBackend(*Driver, true))
+	{
+		Fail(TEXT("The authoritative driver does not use the requested replication backend"));
+		return;
+	}
 	UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess READY"));
 }
 
