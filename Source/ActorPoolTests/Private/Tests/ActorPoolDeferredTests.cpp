@@ -6,6 +6,7 @@
 	#include "ActorPoolScheduling/CommandInbox.h"
 	#include "ActorPoolSettings.h"
 	#include "Async/Async.h"
+	#include "HAL/Event.h"
 	#include "HAL/PlatformProcess.h"
 	#include "HAL/PlatformTime.h"
 	#include "Templates/UnrealTemplate.h"
@@ -93,6 +94,14 @@ bool FActorPoolDeferredInboxIntegrationTest::RunTest(const FString& Parameters)
 	TSharedPtr<FCommandInbox, ESPMode::ThreadSafe> Inbox;
 	uint64 Epoch = 0;
 	FCommand Command;
+	FCommandTicket PendingAtClose;
+	FEventRef FirstWorkerAttempt;
+	struct FCloseResults
+	{
+		EInboxResult BeforeTeardown;
+		EInboxResult AfterTeardown;
+	};
+	TFuture<FCloseResults> WorkerClose;
 	{
 		FActorPoolTestWorld World;
 		UActorPoolSubsystem* Pool = World.GetPoolSubsystem();
@@ -180,9 +189,35 @@ bool FActorPoolDeferredInboxIntegrationTest::RunTest(const FString& Parameters)
 				Inbox->Claim(Ticket, FPlatformTime::Seconds(), Completion), EInboxResult::InvalidTicket);
 		}
 		TestTrue(TEXT("Pool remains internally valid after the deferred workflow"), Pool->ValidatePool(Id));
+		if (!TestEqual(TEXT("Leave one command queued while destroying the world"), Inbox->Submit(Epoch, Command, PendingAtClose), EInboxResult::Accepted))
+		{
+			return false;
+		}
+		WorkerClose = Async(EAsyncExecution::Thread, [Inbox, Epoch, Command, &FirstWorkerAttempt] {
+			FCommandTicket Ticket;
+			const EInboxResult BeforeTeardown = Inbox->Submit(Epoch, Command, Ticket);
+			FirstWorkerAttempt->Trigger();
+			const double Deadline = FPlatformTime::Seconds() + 10.0;
+			EInboxResult Current = BeforeTeardown;
+			while (Current == EInboxResult::Full && FPlatformTime::Seconds() < Deadline)
+			{
+				FPlatformProcess::SleepNoStats(0.0f);
+				Current = Inbox->Submit(Epoch, Command, Ticket);
+			}
+			return FCloseResults{ BeforeTeardown, Current };
+		});
+		TestTrue(TEXT("The worker submits before world teardown starts"), FirstWorkerAttempt->Wait(10000));
 	}
+	const FCloseResults Close = WorkerClose.Get();
+	TestEqual(TEXT("Peer sees the saturated endpoint before teardown"), Close.BeforeTeardown, EInboxResult::Full);
+	TestEqual(TEXT("Worker submissions observe closure across world teardown"), Close.AfterTeardown, EInboxResult::Closed);
+	FCompletion Canceled;
+	TestEqual(TEXT("The pending command has a terminal result after teardown"),
+		Inbox->Claim(PendingAtClose, FPlatformTime::Seconds(), Canceled), EInboxResult::Accepted);
+	TestEqual(TEXT("Teardown cancels the queued command"), Canceled.State, ECompletionState::Canceled);
+	TestEqual(TEXT("Canceled completion owns no lease"), Canceled.OwnedLease.Generation, uint64{ 0 });
 	FCommandTicket Ticket;
-	TestEqual(TEXT("Endpoint outliving its world is closed"), Inbox->Submit(Epoch, Command, Ticket), EInboxResult::Closed);
+	TestEqual(TEXT("Endpoint outliving its world stays closed"), Inbox->Submit(Epoch, Command, Ticket), EInboxResult::Closed);
 	return true;
 }
 
