@@ -102,6 +102,119 @@ function Invoke-HeadlessUnreal {
 	}
 }
 
+function Get-CookedModuleExclusions {
+	param([string[]] $DescriptorPaths)
+
+	foreach ($DescriptorPath in $DescriptorPaths) {
+		$Plugin = Get-Content -LiteralPath $DescriptorPath -Raw | ConvertFrom-Json
+		$Modules = $Plugin.PSObject.Properties['Modules']
+		if ($null -eq $Modules) {
+			continue
+		}
+		foreach ($Module in $Modules.Value) {
+			if ($Module.Type -in @('Editor', 'EditorNoCommandlet', 'EditorAndProgram', 'UncookedOnly')) {
+				[PSCustomObject]@{ Name = $Module.Name; Type = $Module.Type; Descriptor = $DescriptorPath }
+			}
+		}
+	}
+}
+
+function Find-ModuleBinary {
+	param([string] $Path, [string[]] $Modules, [switch] $LinkerInput)
+
+	$Extension = [System.IO.Path]::GetExtension($Path)
+	if ($Extension -notin @('.dll', '.exe', '.obj', '.res', '.lib', '.pdb', '.exp')) {
+		return
+	}
+	$Stem = [System.IO.Path]::GetFileNameWithoutExtension($Path)
+	$Parent = [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName($Path))
+	foreach ($Module in $Modules) {
+		$Token = '(?:^|[.-])' + [regex]::Escape($Module) + '(?:$|[.-])'
+		if ($Stem -match $Token -or ($LinkerInput -and $Parent -eq $Module)) {
+			return $Module
+		}
+	}
+}
+
+function Confirm-CookedModuleExclusion {
+	param([string] $FixtureRoot, [string] $Archive, [string] $Configuration,
+		[PSCustomObject[]] $ExcludedModules, [string] $EvidenceRoot)
+
+	$ExcludedNames = @($ExcludedModules | ForEach-Object Name | Sort-Object -Unique)
+
+	$ReceiptCandidates = @(Get-ChildItem -LiteralPath (Join-Path $FixtureRoot 'Binaries/Win64') -File -Filter '*.target' | ForEach-Object {
+			$Candidate = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json
+			if ($Candidate.TargetType -eq 'Game' -and $Candidate.TargetName -eq 'ActorPoolHost' -and
+				$Candidate.Platform -eq 'Win64' -and $Candidate.Configuration -eq $Configuration) {
+				[PSCustomObject]@{ File = $_; Data = $Candidate }
+			}
+		})
+	if ($ReceiptCandidates.Count -ne 1) {
+		throw "Expected one ActorPoolHost Win64 $Configuration game receipt, found $($ReceiptCandidates.Count)."
+	}
+
+	$Receipt = $ReceiptCandidates[0]
+	$Artifacts = @($Receipt.Data.BuildProducts)
+	$RuntimeDependencies = $Receipt.Data.PSObject.Properties['RuntimeDependencies']
+	if ($null -ne $RuntimeDependencies) {
+		$Artifacts += @($RuntimeDependencies.Value)
+	}
+	foreach ($Artifact in $Artifacts) {
+		if ($null -eq $Artifact) {
+			continue
+		}
+		$Module = Find-ModuleBinary -Path $Artifact.Path -Modules $ExcludedNames
+		if ($Module) {
+			throw "Excluded module '$Module' has a binary artifact '$($Artifact.Path)' in the Win64 $Configuration game receipt $($Receipt.File.FullName)."
+		}
+	}
+
+	$GameProducts = @($Receipt.Data.BuildProducts | Where-Object { $_.Type -eq 'Executable' -and $_.Path -like '*.exe' })
+	if ($GameProducts.Count -ne 1) {
+		throw "Expected one executable build product for Win64 $Configuration in $($Receipt.File.FullName)."
+	}
+	$ResponseName = [System.IO.Path]::GetFileName($GameProducts[0].Path) + '.rsp'
+	$Intermediate = Join-Path $FixtureRoot 'Intermediate/Build/Win64'
+	$Responses = @(Get-ChildItem -LiteralPath $Intermediate -Recurse -File -Filter $ResponseName)
+	if ($Responses.Count -ne 1) {
+		throw "Expected one Win64 $Configuration game linker response '$ResponseName' under $Intermediate, found $($Responses.Count)."
+	}
+	$Response = $Responses[0]
+	$IncludesCore = $false
+	foreach ($Line in (Get-Content -LiteralPath $Response.FullName)) {
+		$InputPath = $Line.Trim()
+		if ($InputPath -match '^/(?:WHOLEARCHIVE|DEFAULTLIB):(.+)$') {
+			$InputPath = $Matches[1]
+		}
+		elseif ($InputPath -match '^[-/@]') {
+			continue
+		}
+		$InputPath = $InputPath.Trim('"')
+		$Module = Find-ModuleBinary -Path $InputPath -Modules $ExcludedNames -LinkerInput
+		if ($Module) {
+			throw "Excluded module '$Module' was linked into the Win64 $Configuration game via '$InputPath' in $($Response.FullName)."
+		}
+		if (Find-ModuleBinary -Path $InputPath -Modules @('ActorPool') -LinkerInput) {
+			$IncludesCore = $true
+		}
+	}
+	if (-not $IncludesCore) {
+		throw "The Win64 $Configuration linker response $($Response.FullName) did not expose a linked ActorPool runtime input."
+	}
+
+	foreach ($File in (Get-ChildItem -LiteralPath $Archive -Recurse -File)) {
+		$Module = Find-ModuleBinary -Path $File.Name -Modules $ExcludedNames
+		if ($Module) {
+			throw "Excluded module '$Module' has a binary artifact in the Win64 $Configuration archive at $($File.FullName)."
+		}
+	}
+
+	$Evidence = Join-Path $EvidenceRoot "receipts-$Configuration"
+	$null = New-Item -ItemType Directory -Path $Evidence
+	Copy-Item -LiteralPath $Receipt.File.FullName, $Response.FullName -Destination $Evidence
+	Write-Host "Win64 $Configuration excludes $($ExcludedNames -join ', ') from the game receipt, game linker inputs, and staged binaries. Receipt and linker response: $Evidence"
+}
+
 $Run = Join-Path ([System.IO.Path]::GetFullPath($OutputRoot)) ([guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $Run
 Write-Host "Verification output: $Run"
@@ -318,6 +431,11 @@ GlobalDefaultGameMode=/Script/ActorPoolHost.ActorPoolShippingHandleGameMode
 	}
 
 	if ($Package) {
+		$DescriptorPaths = @((Join-Path $InstalledPlugin 'ActorPool.uplugin'))
+		foreach ($Name in ($Companion | Select-Object -Unique)) {
+			$DescriptorPaths += Join-Path $Fixture "Plugins/$Name/$Name.uplugin"
+		}
+		$ExcludedModules = @(Get-CookedModuleExclusions -DescriptorPaths $DescriptorPaths)
 		foreach ($Configuration in @('Development', 'Shipping')) {
 			$Stage = Join-Path $Run "package-$Configuration"
 			$GameBuildLog = Join-Path $Run "build-$Configuration.log"
@@ -336,20 +454,8 @@ GlobalDefaultGameMode=/Script/ActorPoolHost.ActorPoolShippingHandleGameMode
 				$CookArguments += '-MapsToCook=/Game/APTravelOrigin+/Game/APTravelDestination+/Game/APTravelSublevel'
 			}
 			Invoke-Unreal $AutomationTool $CookArguments
-			$Receipts = @(Get-ChildItem -LiteralPath (Join-Path $Fixture 'Binaries/Win64') -Filter '*.target' |
-				Where-Object { (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).Configuration -eq $Configuration -and $_.BaseName -notlike '*Editor*' })
-			if ($Receipts.Count -eq 0) {
-				throw "Missing Win64 $Configuration game receipt."
-			}
-			if ($Receipts | Select-String -Quiet -SimpleMatch 'ActorPoolTests') {
-				throw "ActorPoolTests listed in a Win64 $Configuration game receipt."
-			}
-			$ReceiptDirectory = Join-Path $Run "receipts-$Configuration"
-			$null = New-Item -ItemType Directory -Path $ReceiptDirectory
-			$Receipts | Copy-Item -Destination $ReceiptDirectory
-			if (Get-ChildItem -LiteralPath $Stage -Recurse -Filter '*ActorPoolTests*') {
-				throw "ActorPoolTests staged in the Win64 $Configuration package."
-			}
+			Confirm-CookedModuleExclusion -FixtureRoot $Fixture -Archive $Stage -Configuration $Configuration `
+				-ExcludedModules $ExcludedModules -EvidenceRoot $Run
 			if ($Configuration -eq 'Development') {
 				$Executables = @(Get-ChildItem -LiteralPath $Stage -Recurse -Filter 'ActorPoolHost.exe' |
 					Where-Object { $_.DirectoryName -like '*\Binaries\Win64' })
