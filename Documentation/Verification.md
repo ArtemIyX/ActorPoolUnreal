@@ -31,6 +31,7 @@ The Unreal harness generates its project in a temporary directory. Unit fixtures
 | T35 | `BlueprintOnlyLifecycle`, `Examples.LoadAndReuse` | Blueprint event dispatch works in the generated fixture and after reloading the saved Blueprint and its Local and ServerOnly profiles. The saved actor resets and reuses, and the old lease stays invalid. |
 | T37 | `SelfReleaseAndProviderDrain` | Live and draining plans prevent provider unregistration. The provider can unregister after final actor retirement. The test exercises the provider contract in a transient Game world. A PIE module or Live Coding reload still needs qualification. |
 | T45 | `ProfileRetentionGc` | Full GC retains a registered profile through an outstanding draining lease. The profile becomes collectable after drain finishes. |
+| T49 | `DestroyRefusal` | Engine destroy refusal leaves the actor non-issuable and charged against both caps. Authoritative removal confirms EndPlay and releases capacity without reviving the lease. The focused run passed at `APD49/fc613a7bdbee40d39b3c938c3e6ecbc5/automation/index.json`. |
 | T50 | `WorldTypePolicy` | Game and PIE worlds initialize separate subsystems. Editor-preview world initialization and Blueprint acquire are excluded. |
 
 ### Portable reproduction
@@ -78,7 +79,7 @@ The Win64 packaged benchmark companion ran the complete 768-sample matrix in eac
 
 ## Qualification still required
 
-- **Core T01–T50.** Finish mapping the remaining cases to explicit assertions. Priorities include seamless travel and cooked streaming (T07/T33), actual PIE provider reload (T37), component and movement behavior under collision and physics (T19–T24), diagnostics-off allocation parity (T40), and an engine fixture that injects destroy refusal (T49). The 30-minute T41 run covers transient world replacement and explicit GC. Seamless travel and cooked streaming remain separate gates.
+- **Core T01–T50.** Finish mapping the remaining cases to explicit assertions. Priorities include seamless travel and cooked streaming (T07/T33), actual PIE provider reload (T37), component and movement behavior under collision and physics (T19–T24), and diagnostics-off allocation parity (T40). The 30-minute T41 run covers transient world replacement and explicit GC. Seamless travel and cooked streaming remain separate gates.
 - **Network N01–N15.** Separate-process awake generic tests cover rapid reuse, stale RPCs, relevancy re-entry, active late join, and the recorded loss/latency (N01/N02/N06 and portions of N03/N07/N08). Dormancy and dormant reuse (N04/N05/N14), versioned movement and subobjects (N09/N10), non-replication observed from a remote client (N11), broader disconnect/shrink behavior (N13), and Replication Graph and Iris qualification (N12) need separate evidence. N15 applies if the prediction extension ships.
 - **Platforms and content.** UBT reported the required Linux SDK `v26_clang-20.1.8-rockylinux8` invalid. The installed engine also lacks Linux Development and Shipping target receipts and link objects. Verify representative 1.x project assets, rendered Niagara simulation, project AI, and interactive inspector behavior.
 - **Performance.** Measure end-to-end frame percentiles, allocations and retained memory under representative rendered and networked workloads before promoting the preview to a release claim.
