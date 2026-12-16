@@ -1,0 +1,23 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Actor Pool Benchmarks",
+	"Description": "Optional standalone ActorPool lifecycle benchmark runner",
+	"Category": "Testing",
+	"CanContainContent": false,
+	"EnabledByDefault": false,
+	"Plugins": [
+		{
+			"Name": "ActorPool",
+			"Enabled": true
+		}
+	],
+	"Modules": [
+		{
+			"Name": "ActorPoolBenchmarks",
+			"Type": "RuntimeNoCommandlet",
+			"LoadingPhase": "Default"
+		}
+	]
+}

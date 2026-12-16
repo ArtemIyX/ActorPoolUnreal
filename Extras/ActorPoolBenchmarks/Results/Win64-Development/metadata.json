@@ -1,0 +1,16 @@
+{
+	"success": true,
+	"error": "",
+	"engine": "5.7.4-51494982+++UE5+Release-5.7",
+	"configuration": "Development",
+	"platform": "Windows",
+	"cpu": "AMD Ryzen 9 9950X3D 16-Core Processor          ",
+	"os": "10.0.26300.1.256.64bit",
+	"seed": 5489,
+	"actors_per_group": 64,
+	"groups_per_mode": 16,
+	"repetitions": 8,
+	"samples": 768,
+	"initial_physical_bytes": 385835008,
+	"final_physical_bytes": 509476864
+}
