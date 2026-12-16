@@ -18,6 +18,9 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Capacity", meta = (ClampMin = "1"))
 	int32 MaxSlots = 16384;
 
+	UPROPERTY(Config, EditAnywhere, Category = "Lifecycle")
+	FVector CreationAnchor = FVector::ZeroVector;
+
 	UPROPERTY(Config, EditAnywhere, Category = "Scheduling", meta = (ClampMin = "0"))
 	double SchedulerBudgetMs = 1.0;
 
@@ -29,6 +32,9 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "Scheduling", meta = (ClampMin = "1"))
 	int32 MaxExpiryPerFrame = 64;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Scheduling", meta = (ClampMin = "1"))
+	int32 MaxPrewarmTickets = 128;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Scheduling", meta = (ClampMin = "0"))
 	int32 InboxCapacity = 0;

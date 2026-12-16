@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActorPoolScheduling/PrewarmTickets.h"
 #include "ActorPoolStats.h"
 #include "ActorPoolTypes.h"
 #include "GameFramework/Actor.h"
@@ -67,6 +68,10 @@ public:
 	[[nodiscard]] bool ReserveMetadata(FActorPoolId Pool, int32 Count);
 	[[nodiscard]] int32 PrewarmImmediate(FActorPoolId Pool, int32 Target, bool bTargetFree = true);
 	[[nodiscard]] bool SchedulePrewarm(FActorPoolId Pool, int32 Target, bool bTargetFree = true);
+	[[nodiscard]] ActorPool::Scheduling::FPrewarmTicket QueuePrewarm(FActorPoolId Pool, int32 Target, EActorPoolPrewarmMode Mode);
+	[[nodiscard]] ActorPool::Scheduling::EPrewarmTicketResult PollPrewarm(ActorPool::Scheduling::FPrewarmTicket Ticket,
+		ActorPool::Scheduling::FPrewarmResult& Out, bool bConsumeTerminal = false);
+	[[nodiscard]] bool CancelPrewarm(ActorPool::Scheduling::FPrewarmTicket Ticket);
 	[[nodiscard]] bool TrimIdle(FActorPoolId Pool, int32 Count);
 	[[nodiscard]] bool RequestSelfRelease(const FActorPoolHandle& Lease, EActorPoolReleaseReason Reason);
 	[[nodiscard]] bool InvalidateComponentPlan(const FActorPoolHandle& Lease);

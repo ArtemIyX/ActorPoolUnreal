@@ -16,3 +16,8 @@ endfunction()
 
 add_actor_pool_test(ActorPoolNativeTests PoolStorageTests.cpp)
 add_actor_pool_test(ActorPoolRecycleIndexTests RecycleIndexTests.cpp)
+add_actor_pool_test(ActorPoolSchedulingTests ../Scheduling/SchedulingTests.cpp)
+add_actor_pool_test(ActorPoolPrewarmTicketTests ../Scheduling/PrewarmTicketTests.cpp)
+
+find_package(Threads REQUIRED)
+target_link_libraries(ActorPoolSchedulingTests PRIVATE Threads::Threads)

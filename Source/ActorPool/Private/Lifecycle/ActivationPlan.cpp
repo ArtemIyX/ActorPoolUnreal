@@ -246,10 +246,10 @@ namespace ActorPool::Lifecycle
 			{
 				return EActorPoolStepResult::Invalidated;
 			}
-			if (!bPlaced)
-			{
-				return EActorPoolStepResult::PlacementMutated;
-			}
+				if (!bPlaced)
+				{
+					return EActorPoolStepResult::PlacementMutated;
+				}
 		}
 
 		if (Adapter)

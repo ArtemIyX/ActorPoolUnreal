@@ -88,8 +88,10 @@ struct FRegisteredPool
 	TWeakObjectPtr<ULevel> Level;
 	int32 PrewarmTarget = 0;
 	int32 TrimRemaining = 0;
+	bool bExplicitTrim = false;
 	int32 NextFence = 0;
 	bool bTargetFree = true;
+	bool bHasPendingTickets = false;
 	TSharedPtr<const IActorPoolAdapter> Provider;
 	TMap<FSlotIndex, FActorRecord> Actors;
 	TArray<FSlotIndex> PendingFences;
@@ -120,7 +122,8 @@ struct FActorPoolRegistry
 {
 	explicit FActorPoolRegistry(uint64 InEpoch, uint32 WorldLimit)
 		: Epoch(InEpoch), Budget(WorldLimit), Expiry(WorldLimit),
-		  Ready(FMath::Max(1, GetDefault<UActorPoolSettings>()->MaxPools))
+		  Ready(FMath::Max(1, GetDefault<UActorPoolSettings>()->MaxPools)),
+		  Prewarm(InEpoch, FMath::Max(1, GetDefault<UActorPoolSettings>()->MaxPrewarmTickets))
 	{
 		Invalidations.Reserve(WorldLimit);
 	}
@@ -182,6 +185,7 @@ struct FActorPoolRegistry
 	FAdmissionBudget Budget;
 	FExpiryQueue Expiry;
 	FFairReadyQueue Ready;
+	FPrewarmTickets Prewarm;
 	TMap<uint32, TUniquePtr<FRegisteredPool>> Pools;
 	TMap<FPoolKey, uint32> Keys;
 	TMap<FObjectKey, FSlotLocation> Reverse;
@@ -244,6 +248,7 @@ void UActorPoolSubsystem::OnWorldTeardown(UWorld* World)
 	if (Registry && World == GetWorld())
 	{
 		Registry->bClosing = true;
+		Registry->Prewarm.Close(GFrameCounter);
 		if (Registry->Inbox)
 		{
 			Registry->Inbox->Close(FPlatformTime::Seconds());
@@ -258,6 +263,7 @@ void UActorPoolSubsystem::Deinitialize()
 	if (Registry)
 	{
 		Registry->bClosing = true;
+		Registry->Prewarm.Close(GFrameCounter);
 		if (Registry->Inbox)
 		{
 			Registry->Inbox->Close(FPlatformTime::Seconds());
@@ -561,7 +567,9 @@ EActorPoolAcquireError UActorPoolSubsystem::CreateFreeActor(FActorPoolId Id)
 	}
 
 	++Registry->CreatesThisFrame;
-	AActor* Actor = ActorPool::Lifecycle::Spawn(*GetWorld(), *Pool->Definition.ActorClass.Get(), Level, FTransform::Identity);
+	const FVector Anchor = GetDefault<UActorPoolSettings>()->CreationAnchor;
+	AActor* Actor = ActorPool::Lifecycle::Spawn(*GetWorld(), *Pool->Definition.ActorClass.Get(), Level,
+		FTransform(Anchor.ContainsNaN() ? FVector::ZeroVector : Anchor));
 	if (!IsValid(Actor) || Actor->IsActorBeingDestroyed() || Registry->bClosing)
 	{
 		static_cast<void>(Pool->Storage.FinishCreate(Slot, false, false));
@@ -703,6 +711,7 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 	ON_SCOPE_EXIT { Registry->FlushInvalidations(); };
 	const auto& Options = Pool->Definition.Options;
 	bool bCold = false;
+	bool bRecycled = false;
 	if (Pool->Storage.PeekFree() == InvalidSlot && Options.Exhaustion == EActorPoolExhaustionPolicy::Expand &&
 		Options.bAllowSynchronousGrowth)
 	{
@@ -726,6 +735,7 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 		const FLease Victim = Pool->Recycle->Peek();
 		if (Victim.Generation && ReleaseInternal(MakeHandle(Id, Victim), EActorPoolReleaseReason::Recycled) == EActorPoolReleaseResult::Released)
 		{
+			bRecycled = true;
 			++Pool->Stats.ForcedRecycles;
 		}
 	}
@@ -827,7 +837,14 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 		Registry->Ready.SetDemand(Id.Value, EWork::Grow, 1, static_cast<EPriority>(Options.Priority));
 	}
 	++Pool->Stats.AcquireSuccesses;
-	++(bCold ? Pool->Stats.ColdAcquisitions : Pool->Stats.WarmAcquisitions);
+	if (bCold)
+	{
+		++Pool->Stats.ColdAcquisitions;
+	}
+	else if (!bRecycled)
+	{
+		++Pool->Stats.WarmAcquisitions;
+	}
 	Pool->Stats.PeakActive = FMath::Max(Pool->Stats.PeakActive, static_cast<int32>(Pool->Storage.GetCounts().Active));
 	return {Handle, Actor, EError::None};
 }
@@ -945,7 +962,7 @@ EActorPoolReleaseResult UActorPoolSubsystem::ReleaseInternal(const FActorPoolHan
 	Record->FreeSince = FPlatformTime::Seconds();
 	static_cast<void>(Pool->FreeOrder.Insert({Lease.Slot, 1}, 0));
 	++Pool->Stats.ReleaseSuccesses;
-	if (Pool->Definition.Options.bAdaptiveTrim)
+	if (Pool->Definition.Options.bAdaptiveTrim && !Pool->bExplicitTrim)
 	{
 		Pool->TrimRemaining = FMath::Max(Pool->TrimRemaining, Pool->Definition.Options.ShrinkStep);
 		Registry->Ready.SetDemand(Id.Value, EWork::Trim, 1, static_cast<EPriority>(Pool->Definition.Options.Priority));
@@ -1078,6 +1095,39 @@ bool UActorPoolSubsystem::SchedulePrewarm(FActorPoolId Id, int32 Target, bool bT
 	return Registry->Ready.SetDemand(Id.Value, EWork::Grow, 1, static_cast<EPriority>(Pool->Definition.Options.Priority));
 }
 
+FPrewarmTicket UActorPoolSubsystem::QueuePrewarm(FActorPoolId Id, int32 Target, EActorPoolPrewarmMode Mode)
+{
+	FRegisteredPool* Pool = IsInGameThread() && Registry && !Registry->bMutating ? Registry->Find(Id) : nullptr;
+	if (!Pool || Pool->bDraining || Target <= 0 || Target > Pool->Definition.Options.MaxCapacity ||
+		Mode > EActorPoolPrewarmMode::TotalCapacity)
+	{
+		return {};
+	}
+	const FPrewarmTicket Ticket = Registry->Prewarm.Issue(Id.Value, Target, Mode == EActorPoolPrewarmMode::Available, GFrameCounter);
+	if (Ticket.IsSet())
+	{
+		const FCounts Counts = Pool->Storage.GetCounts();
+		Registry->Prewarm.Observe(Id.Value, Counts.Free, Counts.GetLive(), false, GFrameCounter);
+		Pool->bHasPendingTickets = Registry->Prewarm.GetDemand(Id.Value).HasPending();
+		if (Pool->bHasPendingTickets)
+		{
+			Registry->Ready.SetDemand(Id.Value, EWork::Grow, 1, static_cast<EPriority>(Pool->Definition.Options.Priority));
+		}
+	}
+	return Ticket;
+}
+
+EPrewarmTicketResult UActorPoolSubsystem::PollPrewarm(FPrewarmTicket Ticket, FPrewarmResult& Out, bool bConsumeTerminal)
+{
+	return IsInGameThread() && Registry ? Registry->Prewarm.Poll(Ticket, Out, bConsumeTerminal) : EPrewarmTicketResult::InvalidTicket;
+}
+
+bool UActorPoolSubsystem::CancelPrewarm(FPrewarmTicket Ticket)
+{
+	return IsInGameThread() && Registry && !Registry->bMutating && !Registry->bClosing &&
+		Registry->Prewarm.Cancel(Ticket, GFrameCounter);
+}
+
 bool UActorPoolSubsystem::TrimIdle(FActorPoolId Id, int32 Count)
 {
 	FRegisteredPool* Pool = IsInGameThread() && Registry && !Registry->bMutating ? Registry->Find(Id) : nullptr;
@@ -1086,6 +1136,7 @@ bool UActorPoolSubsystem::TrimIdle(FActorPoolId Id, int32 Count)
 		return false;
 	}
 	Pool->TrimRemaining = FMath::Min(Count, Pool->Definition.Options.MaxCapacity);
+	Pool->bExplicitTrim = true;
 	return Registry->Ready.SetDemand(Id.Value, EWork::Trim, 1, static_cast<EPriority>(Pool->Definition.Options.Priority));
 }
 
@@ -1096,6 +1147,12 @@ bool UActorPoolSubsystem::UnregisterPool(FActorPoolId Id, EActorPoolRemovalPolic
 	{
 		return false;
 	}
+	if (Policy > EActorPoolRemovalPolicy::Force)
+	{
+		return false;
+	}
+	Registry->Prewarm.CancelPool(Id.Value, GFrameCounter);
+	Pool->bHasPendingTickets = false;
 	Pool->bDraining = true;
 	Pool->bForceDrain |= Policy == EActorPoolRemovalPolicy::Force;
 	Pool->PrewarmTarget = 0;
@@ -1291,11 +1348,14 @@ void UActorPoolSubsystem::Tick(float DeltaTime)
 	}
 
 	// Bound visits even when every pending job is blocked by a cap or fence.
-	size_t Remaining = Registry->Ready.Count();
+	size_t Remaining = Registry->Ready.Count() + FMath::Max(1, Settings.MaxSpawnsPerFrame) + FMath::Max(1, Settings.MaxDestroysPerFrame);
+	size_t Blocked = 0;
 	FReadyWork Work;
-	while (Remaining > 0 && !Registry->bClosing && FPlatformTime::Seconds() - Started < BudgetSeconds && Registry->Ready.Pop(Work))
+	while (Remaining > 0 && Blocked < Registry->Ready.Count() && !Registry->bClosing &&
+		FPlatformTime::Seconds() - Started < BudgetSeconds && Registry->Ready.Pop(Work))
 	{
 		--Remaining;
+		const int32 OperationsBefore = Registry->CreatesThisFrame + Registry->DestroysThisFrame;
 		const FActorPoolId Id{Registry->Epoch, Work.Pool};
 		FRegisteredPool* Pool = Registry->Find(Id);
 		bool bComplete = !Pool;
@@ -1308,18 +1368,36 @@ void UActorPoolSubsystem::Tick(float DeltaTime)
 			{
 			case EWork::Grow:
 			{
-				const uint32 Current = Pool->bTargetFree ? Counts.Free : Counts.GetLive();
-				bComplete = Pool->bDraining || Current >= static_cast<uint32>(Pool->PrewarmTarget);
+				const auto UpdateDemand = [&](const FCounts& Current, bool bCreated)
+				{
+					const uint32 LegacyCount = Pool->bTargetFree ? Current.Free : Current.GetLive();
+					if (LegacyCount >= static_cast<uint32>(Pool->PrewarmTarget))
+					{
+						Pool->PrewarmTarget = 0;
+					}
+					if (Pool->bHasPendingTickets)
+					{
+						Registry->Prewarm.Observe(Id.Value, Current.Free, Current.GetLive(), bCreated, GFrameCounter);
+						Pool->bHasPendingTickets = Registry->Prewarm.GetDemand(Id.Value).HasPending();
+					}
+					return Pool->PrewarmTarget > 0 || Pool->bHasPendingTickets;
+				};
+				bComplete = Pool->bDraining || !UpdateDemand(Counts, false);
 				if (!bComplete)
 				{
 					const EActorPoolAcquireError Result = CreateFreeActor(Id);
-					bComplete = Result == EActorPoolAcquireError::SpawnFailed || Result == EActorPoolAcquireError::ResetFailed ||
-						Result == EActorPoolAcquireError::InvalidWorld ||
-						(Result == EActorPoolAcquireError::None && Current + 1 >= static_cast<uint32>(Pool->PrewarmTarget));
-				}
-				if (bComplete)
-				{
-					Pool->PrewarmTarget = 0;
+					if (Result == EActorPoolAcquireError::None)
+					{
+						bComplete = !UpdateDemand(Pool->Storage.GetCounts(), true);
+					}
+					else if (Result == EActorPoolAcquireError::SpawnFailed || Result == EActorPoolAcquireError::ResetFailed ||
+						Result == EActorPoolAcquireError::InvalidWorld)
+					{
+						Registry->Prewarm.FailPool(Id.Value, static_cast<uint8>(Result), GFrameCounter);
+						Pool->bHasPendingTickets = false;
+						Pool->PrewarmTarget = 0;
+						bComplete = true;
+					}
 				}
 				break;
 			}
@@ -1328,7 +1406,8 @@ void UActorPoolSubsystem::Tick(float DeltaTime)
 				const auto& Options = Pool->Definition.Options;
 				const FSlotIndex Slot = Pool->FreeOrder.Peek().Slot;
 				bComplete = Pool->bDraining || Pool->TrimRemaining <= 0 || Slot == InvalidSlot ||
-					Counts.GetLive() <= static_cast<uint32>(Options.MinCapacity);
+					Counts.GetLive() <= static_cast<uint32>(Options.MinCapacity) ||
+					(!Pool->bExplicitTrim && Counts.Free <= static_cast<uint32>(Options.TargetFree));
 				if (!bComplete && Registry->DestroysThisFrame < DestroyLimit)
 				{
 					const FActorRecord* Record = Pool->Actors.Find(Slot);
@@ -1337,6 +1416,11 @@ void UActorPoolSubsystem::Tick(float DeltaTime)
 						RetireActor(Id, Slot, EActorPoolReleaseReason::Trimmed);
 						bComplete = --Pool->TrimRemaining == 0;
 					}
+				}
+				if (bComplete)
+				{
+					Pool->bExplicitTrim = false;
+					Pool->TrimRemaining = 0;
 				}
 				break;
 			}
@@ -1397,6 +1481,7 @@ void UActorPoolSubsystem::Tick(float DeltaTime)
 		}
 
 		Registry->Ready.Complete(Work, bComplete);
+		Blocked = bComplete || OperationsBefore != Registry->CreatesThisFrame + Registry->DestroysThisFrame ? 0 : Blocked + 1;
 		if (bRemove)
 		{
 			Registry->Ready.SetDemand(Id.Value, EWork::Fence, 0);
