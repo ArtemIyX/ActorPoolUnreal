@@ -141,6 +141,8 @@ The cooked Win64 Development occupancy probe ran 32 standalone NullRHI cases acr
 
 Warm trim retained 143,776 estimated bytes of pool metadata. Process private commit stayed above baseline after trim in the measured runs. The benchmark reports process footprint separately from pool metadata. Build and raw captures are at `ActorPoolVerification/0cb04fd24ef04398971115b450261434-direct`. [Frame percentiles](../Extras/ActorPoolBenchmarks/Results/Win64-Development-Occupancy/summary.csv) and [footprint checkpoints](../Extras/ActorPoolBenchmarks/Results/Win64-Development-Occupancy/footprints.csv).
 
+The Win64 Shipping package with the benchmark companion also built, cooked, and staged in non-unity mode. The archived executable completed the warm `ATargetPoint` case at 100% occupancy with seed 5489. It reported 512 active actors, 240 measured frames, 1,920 exchanges, four scheduled GCs, and zero live actors after trim. Shipping evidence is at `AOV/98a0917754b6415c82370d9470431224/occupancy-Shipping-target-100-5489-warm`.
+
 ### CPU capture timing
 
 Four runs used the same cooked Win64 Development baseline in off/on/on/off order. Each process used NullRHI, the same seed and workload, and emitted 768 samples with zero completed GC events during sample intervals. The on runs recorded a CPU trace to file. Values are p95 game-thread microseconds per actor.
