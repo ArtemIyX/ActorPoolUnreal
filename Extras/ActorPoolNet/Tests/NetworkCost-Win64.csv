@@ -1,0 +1,10 @@
+repetition,order,mode,lifetimes,confirmed_steps,elapsed_sec,server_in_bytes,server_out_bytes,server_in_packets,server_out_packets,active_replica_observations,inactive_replica_observations,local_proxy_observations,max_confirmation_ms,lifecycle_p50_us,lifecycle_p95_us
+0,0,native,16,32,4.1292106,6632,7583,162,162,16,0,0,50.6227985,98.3,140.8
+0,1,pooled,16,32,4.2192812,6848,9102,166,166,16,16,0,50.8011021,21.1,36.3
+0,2,server-only,16,32,4.1611554,6784,7262,166,166,0,0,16,25.9946994,12.3,18.2
+1,0,pooled,16,32,4.1666494,6848,9102,166,166,16,16,0,25.6273001,21.5,34.1
+1,1,server-only,16,32,4.2629282,6556,7148,160,163,0,0,16,50.5481996,12.8,16.1
+1,2,native,16,32,4.3054907,6708,7784,164,167,16,0,0,50.5381003,90.3,123.8
+2,0,server-only,16,32,4.1906216,6784,7247,166,166,0,0,16,49.5114028,13.5,18.9
+2,1,native,16,32,4.260601,6746,7711,165,165,16,0,0,50.5749993,92.7,123.8
+2,2,pooled,16,32,4.2368913,6810,9102,165,166,16,16,0,50.057698,20,28.1

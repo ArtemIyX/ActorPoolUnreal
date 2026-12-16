@@ -166,6 +166,18 @@ These suites used separate UE 5.7 listen and dedicated server processes with two
 | N12 | The Awake lifetime and versioned pose suite passed with Generic, Iris, and UE 5.7 `BasicReplicationGraph`. Every peer proved the active backend. Each backend passed both server modes at 60 ms lag, ±20 ms packet-lag variance, and 5% loss. Alternate backend runs covered reuse, owner transfer, late join, idle trim, disconnect, and drain. | `APNet/244b812033`, `APNet/f626c563f7`, `APNet/bfab813558` |
 | N11, N13 | The server-only actor was absent on both remotes. The server retained its lease after the owner disconnected, then drained and removed the remaining replica. A separate Dormant Idle run trimmed the free replica and kept the active actor's identity and pose. | `APNet/ad4ce07908`, `APNet/babdf1006b` |
 
+### Generic connection cost
+
+Nine real dedicated-mode Development Editor loopback runs compared 16 lifetimes per connection. Each run required 32 matched observation acknowledgements and verified the expected replica or local proxy at every transition. The server measured whole-connection counters, including control RPCs and background connection traffic, and separately timed the game-thread lifecycle operation.
+
+| Mode | Outbound engine bytes per run | Lifecycle p50 / p95 |
+| --- | ---: | ---: |
+| Native spawn and destroy | 7,583–7,784 | 94.1 / 129.1 µs |
+| Awake warm pooling | 9,102 | 21.3 / 31.0 µs |
+| ServerOnly with a local proxy control | 7,148–7,262 | 12.9 / 18.2 µs |
+
+Warm pooling retained the hidden replica between uses. ServerOnly had no actor replica, and the control schedule drove its local proxy. The values describe these Generic NullRHI loopback runs. Raw logs and samples are at `ANCost/fb15c7b9818945799e4c02edf6126283/evidence/4b159f73fe`. [Reproduction and counter scope](../Extras/ActorPoolNet/Tests/NetworkCost.md).
+
 ## Qualification still required
 
 - **Core T01–T50.** Finish mapping the remaining cases to explicit assertions. The T40 zero-allocation result covers the warmed `ATargetPoint` path in Development Editor. The cooked timing comparison measures process-wide CPU capture. Wider rendered workloads still need qualification. The 30-minute T41 run covers transient world replacement and explicit GC.
