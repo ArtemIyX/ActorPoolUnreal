@@ -32,7 +32,16 @@ bool FActorPoolReuseTest::RunTest(const FString& Parameters)
 
 	const FActorPoolId Id = Registration.Id;
 	TestTrue(TEXT("Identical registration returns the same ID"), Pool->RegisterPool(Definition).Id == Id);
+	FActorPoolDefinition SiblingDefinition = Definition;
+	SiblingDefinition.ProfileName = TEXT("IndependentProfile");
+	const FActorPoolRegistrationResult Sibling = Pool->RegisterPool(SiblingDefinition);
+	if (!TestTrue(TEXT("Same class with a different profile has a distinct pool"), Sibling.Succeeded() && Sibling.Id != Id))
+	{
+		return false;
+	}
 	TestEqual(TEXT("One physical actor created"), Pool->PrewarmImmediate(Id, 1), 1);
+	TestEqual(TEXT("Prewarm leaves the sibling pool empty"), Pool->GetStats(Sibling.Id).Live, 0);
+	TestEqual(TEXT("Sibling pool can independently warm the same class"), Pool->PrewarmImmediate(Sibling.Id, 1), 1);
 	FActorPoolAcquireParams Params;
 	Params.Transform.SetLocation(FVector(100, 200, 300));
 	const FActorPoolAcquireResult First = Pool->Acquire(Id, Params);
@@ -43,6 +52,7 @@ bool FActorPoolReuseTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Actor received the leased transform"), First.Actor->GetActorLocation().Equals(Params.Transform.GetLocation()));
 	TestTrue(TEXT("Lease resolves while active"), Pool->Resolve(First.Handle) == First.Actor);
 	TestEqual(TEXT("Pool is exhausted while actor is active"), Pool->Acquire(Id, Params).Error, EActorPoolAcquireError::CapacityExhausted);
+	TestEqual(TEXT("An exhausted pool cannot consume a free actor from the other profile"), Pool->GetStats(Sibling.Id).Free, 1);
 	TestEqual(TEXT("First release succeeds"), Pool->Release(First.Handle, EActorPoolReleaseReason::Completed), EActorPoolReleaseResult::Released);
 	TestNull(TEXT("Released lease no longer resolves"), Pool->Resolve(First.Handle));
 
@@ -326,11 +336,12 @@ bool FActorPoolBatchBudgetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Scheduler accepts prewarm after exhaustion"), Pool->SchedulePrewarm(Registration.Id, 2, false));
 	Pool->Tick(0);
 	TestEqual(TEXT("Scheduled work also respects the same frame's spawn budget"), Pool->GetStats(Registration.Id).Live, 1);
-	const FActorPoolHandle Leases[2] = { Results[0].Handle, Results[0].Handle };
-	EActorPoolReleaseResult Releases[2];
-	TestTrue(TEXT("Release batch accepts duplicate input"), Pool->ReleaseBatch(Leases, EActorPoolReleaseReason::Completed, Releases));
-	TestEqual(TEXT("First release succeeds"), Releases[0], EActorPoolReleaseResult::Released);
-	TestEqual(TEXT("Duplicate does not release another actor"), Releases[1], EActorPoolReleaseResult::NotActive);
+	const FActorPoolHandle Leases[] = { {}, Results[0].Handle, Results[0].Handle };
+	EActorPoolReleaseResult Releases[UE_ARRAY_COUNT(Leases)];
+	TestTrue(TEXT("Release batch processes mixed invalid and duplicate input"), Pool->ReleaseBatch(Leases, EActorPoolReleaseReason::Completed, Releases));
+	TestEqual(TEXT("Malformed handle returns its own error"), Releases[0], EActorPoolReleaseResult::InvalidHandle);
+	TestEqual(TEXT("Valid lease is still released"), Releases[1], EActorPoolReleaseResult::Released);
+	TestEqual(TEXT("Duplicate does not release another actor"), Releases[2], EActorPoolReleaseResult::NotActive);
 	TestEqual(TEXT("Duplicate release leaves exactly one free actor"), Pool->GetStats(Registration.Id).Free, 1);
 	return true;
 }

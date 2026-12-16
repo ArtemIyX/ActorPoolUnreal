@@ -25,7 +25,7 @@ The Unreal harness generates its project in a temporary directory. Unit fixtures
 
 | Design case | Fixture or run | Scope |
 | --- | --- | --- |
-| T01, T03 | `World.LeaseReuse` | Identical registration returns its original ID. Warm reuse keeps the actor, issues a new lease, and rejects release with the previous generation. |
+| T01–T03 | `World.LeaseReuse` | Identical registration returns its original ID. Two profiles of the same class have independent IDs and capacity. Warm reuse keeps the actor, issues a new lease, and rejects release with the previous generation. |
 | T06 | `Capacity.DrainAndTrim` | Completing a drain removes the registration. Registering the same definition again issues a different pool ID. |
 | T07 | Cooked seamless travel | A packaged Development game reaches `PostSeamlessTravel` after server travel. The destination rejects the previous lease as `WrongWorld` and issues and releases a lease under a different world epoch. See `APTravel2/e88d00268ae24341a701651f5a0900c8/packaged-world-transitions.log`. |
 | T08, T12 | `AdmissionSafety.InvalidInput`, `AdmissionSafety.FreeDestruction` | Invalid class, transform, and foreign owner return structured errors without a reservation. Destroying a free actor clears its membership and charge, and a replacement uses the recovered capacity with a different lease. Both passed at `APAdmit/4ddb78f09d234211a32435f89d71fe54/automation/index.json`. |
@@ -41,6 +41,7 @@ The Unreal harness generates its project in a temporary directory. Unit fixtures
 | T25 | `Lifecycle.LeaseTimers` | Release clears owned timers. An old lease cannot install work or remove timers from the next lease. |
 | T26 | `Scheduling.IndexedExpiry` | Updating and canceling a deadline supersedes earlier entries. Expiry returns the actor for reuse, and the previous generation cannot schedule another deadline. |
 | T27 | `PauseAndDilation` | Real-time expiry proceeds on a paused world tick. Game-time expiry follows the resumed world clock and time dilation. |
+| T04, T30 | `Scheduling.BatchBudget` | A release batch reports separate invalid, released, and duplicate results. Counts show exactly one release. The non-unity run for the updated reuse and batch fixtures passed 36/36 engine tests (`APWorldUE/037d11e9dfbe43af8207619aa55a3700`). |
 | T31 | `Capacity.DrainAndTrim`, `Capacity.ShrinkLiveQuota` | Idle trim respects the minimum. Quota reduction preserves both active leases, and returning excess capacity converges to the new limit. |
 | T33 | `StreamedLevelRemoval` | Engine visibility transitions invalidate tracked actors in an in-memory level. The packaged Development probe also leases an actor physically in a cooked streamed sublevel, unloads it, and verifies that the scoped lease is invalidated while the persistent lease survives. |
 | T35 | `BlueprintOnlyLifecycle`, `Examples.LoadAndReuse` | Blueprint event dispatch works in the generated fixture and after reloading the saved Blueprint and its Local and ServerOnly profiles. The saved actor resets and reuses, and the old lease stays invalid. |
