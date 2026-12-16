@@ -110,6 +110,19 @@ These measurements include the raw collision-mode correction. Warm TriggerBox p9
 - Development [raw samples](../Extras/ActorPoolBenchmarks/Results/Win64-Development/samples.csv) and [run metadata](../Extras/ActorPoolBenchmarks/Results/Win64-Development/metadata.json).
 - Shipping [raw samples](../Extras/ActorPoolBenchmarks/Results/Win64-Shipping/samples.csv) and [run metadata](../Extras/ActorPoolBenchmarks/Results/Win64-Shipping/metadata.json).
 
+### CPU capture timing
+
+Four runs used the same cooked Win64 Development baseline in off/on/on/off order. Each process used NullRHI, the same seed and workload, and emitted 768 samples with zero completed GC events during sample intervals. The on runs recorded a CPU trace to file. Values are p95 game-thread microseconds per actor.
+
+| Run | Warm TargetPoint | Native TargetPoint | Warm TriggerBox | Native TriggerBox |
+| --- | ---: | ---: | ---: | ---: |
+| Off A | 0.695 | 9.178 | 9.378 | 16.881 |
+| On A | 0.922 | 10.475 | 9.636 | 18.437 |
+| On B | 0.894 | 9.941 | 9.714 | 17.655 |
+| Off B | 0.770 | 8.641 | 9.070 | 16.711 |
+
+The native controls also shifted when CPU capture was active. These timings describe process-wide capture effects on these workloads. The four raw matrices, logs, and two traces are under `APDiagTiming083/{OffA,OnA,OnB,OffB}`.
+
 ## Network verification
 
 These suites used separate UE 5.7 generic listen and dedicated server processes with two or three remote clients. Evidence directories contain a server log and the individual client logs for each server mode.
@@ -125,7 +138,7 @@ These suites used separate UE 5.7 generic listen and dedicated server processes 
 
 ## Qualification still required
 
-- **Core T01–T50.** Finish mapping the remaining cases to explicit assertions. The T40 zero-allocation result covers the warmed `ATargetPoint` path in Development Editor. A paired diagnostics timing comparison and wider rendered workloads remain open. The 30-minute T41 run covers transient world replacement and explicit GC.
+- **Core T01–T50.** Finish mapping the remaining cases to explicit assertions. The T40 zero-allocation result covers the warmed `ATargetPoint` path in Development Editor. The cooked timing comparison measures process-wide CPU capture. Wider rendered workloads still need qualification. The 30-minute T41 run covers transient world replacement and explicit GC.
 - **Network.** Replication Graph and Iris require separate N12 runs before either backend is claimed. N15 applies if the prediction extension ships.
 - **Platforms and content.** UBT reported the required Linux SDK `v26_clang-20.1.8-rockylinux8` invalid. The installed engine also lacks Linux Development and Shipping target receipts and link objects. Verify representative 1.x project assets, rendered Niagara simulation, project AI, and interactive inspector behavior.
 - **Performance.** Measure end-to-end frame percentiles, allocations and retained memory under representative rendered and networked workloads before promoting the preview to a release claim.
