@@ -110,6 +110,11 @@ try {
 			Wait-PoolMarker -Marker REUSE_OBSERVED -Log $ServerLog
 			Start-PoolPeer -Arguments @($ClientUrl, '-game') -Log (Join-Path $Logs 'late-client.log')
 			Wait-PoolMarker -Marker PASS -Log $ServerLog
+			foreach ($Checkpoint in @('OWNER_DISCONNECTED', 'SERVER_ONLY_ABSENT', 'DRAIN_OBSERVED')) {
+				if (-not (Select-String -LiteralPath $ServerLog -Pattern "ActorPoolNetProcess $Checkpoint" -SimpleMatch -Quiet)) {
+					throw "Required checkpoint $Checkpoint missing in $ServerLog"
+				}
+			}
 			if ($Relevancy -and -not (Select-String -LiteralPath $ServerLog -Pattern 'ActorPoolNetProcess RELEVANCY_OBSERVED' -SimpleMatch -Quiet)) {
 				throw "Relevancy checkpoint missing in $ServerLog"
 			}

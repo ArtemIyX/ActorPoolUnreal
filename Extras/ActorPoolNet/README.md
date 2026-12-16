@@ -15,7 +15,7 @@ The conservative protocol keeps the actor awake between leases. It qualifies onl
 
 The `ActorPool.Net` headless group covers snapshot serialization, lifetime ordering and server-side adapter integration. These tests run without a network connection.
 
-From the ActorPool repository root, exercise generic replication over localhost with a separate server, initial client, and late client. The fixture verifies reuse of one server actor, remote incarnation and transform, late join state, and authorization using RPCs sent by the clients' owning controllers. With `-Relevancy`, it additionally waits for the first client replica to disappear, reuses the server actor while that client is irrelevant, then checks the recreated replica.
+From the ActorPool repository root, exercise generic replication over localhost with a separate server, initial client, and late client. The fixture verifies reuse of one server actor, remote incarnation and transform, late join state, and authorization using RPCs sent by the clients' owning controllers. A concurrent ServerOnly lease stays active on the server while both remote clients check for an unintended replica. The owning client then disconnects, the server verifies its lease remains active, and the remaining client confirms its replica is removed after pool drain. With `-Relevancy`, it additionally waits for the first client replica to disappear, reuses the server actor while that client is irrelevant, then checks the recreated replica.
 
 ```powershell
 & ./Extras/ActorPoolNet/Tests/Run-ActorPoolNetProcesses.ps1 -EngineRoot 'C:/UE/UE_5.7' `

@@ -9,6 +9,15 @@ class AActorPoolNetTestActor;
 class UActorPoolSubsystem;
 
 UCLASS()
+class AActorPoolServerOnlyTestActor final : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AActorPoolServerOnlyTestActor();
+};
+
+UCLASS()
 class AActorPoolProcessController final : public APlayerController
 {
 	GENERATED_BODY()
@@ -17,14 +26,18 @@ public:
 	virtual void PlayerTick(float DeltaSeconds) override;
 
 	UFUNCTION(Server, Reliable)
-	void ServerObservePoolSnapshot(int64 Incarnation, int64 PreviousIncarnation, double PresentedX);
+	void ServerObservePoolSnapshot(int64 Incarnation, int64 PreviousIncarnation, double PresentedX, bool bServerOnlyReplicaObserved);
 
 	UFUNCTION(Server, Reliable)
-	void ServerObservePoolReplicaGone(int64 LastIncarnation);
+	void ServerObservePoolReplicaGone(int64 LastIncarnation, bool bServerOnlyReplicaObserved);
+
+	UFUNCTION(Client, Reliable)
+	void ClientDisconnectForPoolFixture();
 
 private:
 	int64 LastObservedIncarnation = 0;
 	bool bReportedRemoval = false;
+	bool bSawServerOnlyReplica = false;
 };
 
 UCLASS()
@@ -36,13 +49,16 @@ public:
 	AActorPoolNetworkTestGameMode();
 	virtual void StartPlay() override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
+	virtual void Logout(AController* Exiting) override;
 
 	void ObservePoolSnapshot(AActorPoolProcessController& ConnectionOwner, int64 Incarnation,
-		int64 PreviousIncarnation, double PresentedX);
-	void ObservePoolReplicaGone(AActorPoolProcessController& ConnectionOwner, int64 LastIncarnation);
+		int64 PreviousIncarnation, double PresentedX, bool bServerOnlyReplicaObserved);
+	void ObservePoolReplicaGone(AActorPoolProcessController& ConnectionOwner, int64 LastIncarnation, bool bServerOnlyReplicaObserved);
 
 private:
 	void StartFirstLease(AActorPoolProcessController& Controller);
+	bool StartServerOnlyLease(UActorPoolSubsystem& Service);
+	void DisconnectOwner();
 	void Fail(const TCHAR* Reason);
 
 	UPROPERTY()
@@ -56,6 +72,7 @@ private:
 
 	FActorPoolId Pool;
 	FActorPoolHandle Lease;
+	FActorPoolHandle ServerOnlyLease;
 	int64 FirstIncarnation = 0;
 	int64 SecondIncarnation = 0;
 	int64 ThirdIncarnation = 0;
@@ -63,5 +80,7 @@ private:
 	bool bSecondObserved = false;
 	bool bLateObserved = false;
 	bool bTestRelevancy = false;
+	bool bAwaitingOwnerDisconnect = false;
+	bool bAwaitingDrainRemoval = false;
 	bool bFinished = false;
 };

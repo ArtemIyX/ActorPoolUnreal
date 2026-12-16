@@ -3,6 +3,7 @@
 #include "ActorPoolNetTestActor.h"
 #include "ActorPoolNetworkAdapter.h"
 #include "ActorPoolSubsystem.h"
+#include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
@@ -17,6 +18,11 @@ namespace
 	constexpr double ThirdX = 1300.0;
 } // namespace
 
+AActorPoolServerOnlyTestActor::AActorPoolServerOnlyTestActor()
+{
+	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+}
+
 void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 {
 	Super::PlayerTick(DeltaSeconds);
@@ -25,6 +31,7 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 		return;
 	}
 
+	bSawServerOnlyReplica |= static_cast<bool>(TActorIterator<AActorPoolServerOnlyTestActor>(GetWorld()));
 	bool bFoundReplica = false;
 	for (TActorIterator<AActorPoolNetTestActor> It(GetWorld()); It; ++It)
 	{
@@ -35,31 +42,37 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 		{
 			const int64 PreviousIncarnation = LastObservedIncarnation;
 			LastObservedIncarnation = Incarnation;
-			ServerObservePoolSnapshot(Incarnation, PreviousIncarnation, ReplicatedActor.GetActorLocation().X);
+			bReportedRemoval = false;
+			ServerObservePoolSnapshot(Incarnation, PreviousIncarnation, ReplicatedActor.GetActorLocation().X, bSawServerOnlyReplica);
 		}
 	}
 	if (!bFoundReplica && LastObservedIncarnation > 0 && !bReportedRemoval)
 	{
 		bReportedRemoval = true;
-		ServerObservePoolReplicaGone(LastObservedIncarnation);
+		ServerObservePoolReplicaGone(LastObservedIncarnation, bSawServerOnlyReplica);
 	}
 }
 
 void AActorPoolProcessController::ServerObservePoolSnapshot_Implementation(int64 Incarnation,
-	int64 PreviousIncarnation, double PresentedX)
+	int64 PreviousIncarnation, double PresentedX, bool bServerOnlyReplicaObserved)
 {
 	if (auto* Fixture = GetWorld()->GetAuthGameMode<AActorPoolNetworkTestGameMode>())
 	{
-		Fixture->ObservePoolSnapshot(*this, Incarnation, PreviousIncarnation, PresentedX);
+		Fixture->ObservePoolSnapshot(*this, Incarnation, PreviousIncarnation, PresentedX, bServerOnlyReplicaObserved);
 	}
 }
 
-void AActorPoolProcessController::ServerObservePoolReplicaGone_Implementation(int64 LastIncarnation)
+void AActorPoolProcessController::ServerObservePoolReplicaGone_Implementation(int64 LastIncarnation, bool bServerOnlyReplicaObserved)
 {
 	if (auto* Fixture = GetWorld()->GetAuthGameMode<AActorPoolNetworkTestGameMode>())
 	{
-		Fixture->ObservePoolReplicaGone(*this, LastIncarnation);
+		Fixture->ObservePoolReplicaGone(*this, LastIncarnation, bServerOnlyReplicaObserved);
 	}
+}
+
+void AActorPoolProcessController::ClientDisconnectForPoolFixture_Implementation()
+{
+	ConsoleCommand(TEXT("disconnect"), true);
 }
 
 AActorPoolNetworkTestGameMode::AActorPoolNetworkTestGameMode()
@@ -98,6 +111,63 @@ void AActorPoolNetworkTestGameMode::PostLogin(APlayerController* NewPlayer)
 	}
 }
 
+void AActorPoolNetworkTestGameMode::Logout(AController* Exiting)
+{
+	Super::Logout(Exiting);
+	if (bFinished || Exiting != FirstController.Get())
+	{
+		return;
+	}
+	if (!bAwaitingOwnerDisconnect)
+	{
+		Fail(TEXT("The owning remote disconnected before its checkpoint"));
+		return;
+	}
+
+	UActorPoolSubsystem* Service = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
+	if (!Service || !IsValid(Actor) || Service->Resolve(Lease) != Actor.Get())
+	{
+		Fail(TEXT("The owning controller disconnected and invalidated the server lease"));
+		return;
+	}
+	UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess OWNER_DISCONNECTED"));
+
+	if (!Service->UnregisterPool(Pool, EActorPoolRemovalPolicy::Drain) || Service->Release(Lease, EActorPoolReleaseReason::Drained) != EActorPoolReleaseResult::Retired || Service->Resolve(Lease) || IsValid(Actor))
+	{
+		Fail(TEXT("Drain did not retire the authoritative actor after release"));
+		return;
+	}
+	bAwaitingOwnerDisconnect = false;
+	bAwaitingDrainRemoval = true;
+}
+
+bool AActorPoolNetworkTestGameMode::StartServerOnlyLease(UActorPoolSubsystem& Service)
+{
+	FActorPoolDefinition Definition;
+	Definition.ActorClass = AActorPoolServerOnlyTestActor::StaticClass();
+	Definition.ProfileName = TEXT("NetworkProcessServerOnlyFixture");
+	Definition.Options.MaxCapacity = 1;
+	Definition.Options.NetworkMode = EActorPoolNetworkMode::ServerOnly;
+	const FActorPoolRegistrationResult Registration = Service.RegisterPool(Definition);
+	if (!Registration.Succeeded() || Service.PrewarmImmediate(Registration.Id, 1) != 1)
+	{
+		return false;
+	}
+	const FActorPoolAcquireResult Result = Service.Acquire(Registration.Id, {});
+	if (!Result.Succeeded() || Result.Actor->GetIsReplicated())
+	{
+		return false;
+	}
+	ServerOnlyLease = Result.Handle;
+	return true;
+}
+
+void AActorPoolNetworkTestGameMode::DisconnectOwner()
+{
+	bAwaitingOwnerDisconnect = true;
+	FirstController->ClientDisconnectForPoolFixture();
+}
+
 void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController& Controller)
 {
 	UActorPoolSubsystem* Service = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
@@ -118,6 +188,12 @@ void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController&
 	if (!Registration.Succeeded() || Service->PrewarmImmediate(Registration.Id, 1) != 1)
 	{
 		Fail(TEXT("Replicated pool registration or prewarm failed"));
+		return;
+	}
+
+	if (!StartServerOnlyLease(*Service))
+	{
+		Fail(TEXT("The ServerOnly comparison actor could not start a non-replicated lease"));
 		return;
 	}
 
@@ -142,10 +218,15 @@ void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController&
 }
 
 void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessController& ConnectionOwner,
-	int64 Incarnation, int64 PreviousIncarnation, double PresentedX)
+	int64 Incarnation, int64 PreviousIncarnation, double PresentedX, bool bServerOnlyReplicaObserved)
 {
-	if (bFinished || !Actor)
+	if (bFinished || !IsValid(Actor))
 	{
+		return;
+	}
+	if (bServerOnlyReplicaObserved)
+	{
+		Fail(TEXT("A remote client observed the ServerOnly comparison actor"));
 		return;
 	}
 
@@ -208,8 +289,7 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 		}
 		else
 		{
-			bFinished = true;
-			UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess PASS"));
+			DisconnectOwner();
 		}
 		return;
 	}
@@ -221,16 +301,40 @@ void AActorPoolNetworkTestGameMode::ObservePoolSnapshot(AActorPoolProcessControl
 			Fail(TEXT("Relevancy re-entry did not reconstruct the newest incarnation"));
 			return;
 		}
-		bFinished = true;
 		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess RELEVANCY_OBSERVED"));
-		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess PASS"));
+		DisconnectOwner();
 	}
 }
 
 void AActorPoolNetworkTestGameMode::ObservePoolReplicaGone(AActorPoolProcessController& ConnectionOwner,
-	int64 LastIncarnation)
+	int64 LastIncarnation, bool bServerOnlyReplicaObserved)
 {
-	if (bFinished || !bTestRelevancy || !bLateObserved || &ConnectionOwner != FirstController.Get() || !Actor)
+	if (bFinished)
+	{
+		return;
+	}
+	if (bServerOnlyReplicaObserved)
+	{
+		Fail(TEXT("A remote client observed the ServerOnly comparison actor"));
+		return;
+	}
+	if (bAwaitingDrainRemoval && &ConnectionOwner == LateController.Get())
+	{
+		UActorPoolSubsystem* Service = GetWorld()->GetSubsystem<UActorPoolSubsystem>();
+		const AActor* ServerOnlyActor = Service ? Service->Resolve(ServerOnlyLease) : nullptr;
+		const int64 DrainedIncarnation = ThirdIncarnation > 0 ? ThirdIncarnation : SecondIncarnation;
+		if (LastIncarnation < SecondIncarnation || LastIncarnation > DrainedIncarnation || !ServerOnlyActor || ServerOnlyActor->GetIsReplicated())
+		{
+			Fail(TEXT("Drain or ServerOnly comparison lease did not survive the cleanup checkpoint"));
+			return;
+		}
+		bFinished = true;
+		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess SERVER_ONLY_ABSENT"));
+		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess DRAIN_OBSERVED"));
+		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess PASS"));
+		return;
+	}
+	if (!bTestRelevancy || !bLateObserved || &ConnectionOwner != FirstController.Get() || !IsValid(Actor))
 	{
 		return;
 	}
