@@ -16,3 +16,12 @@ Run the isolated editor build and inspector automation from the ActorPool reposi
 ```powershell
 Tests/Scripts/Verify-ActorPool.ps1 -EngineRoot '<UE 5.7 root>' -Companion ActorPoolEditor -Filter ActorPool.Editor
 ```
+
+Run `InspectorSlate.PIEWorldSelection` in a separate rendering-capable temporary editor with an open map and no existing PIE session. Build and retain the temporary host, then launch it with a real RHI. The test starts and ends PIE itself.
+
+```powershell
+Tests/Scripts/Verify-ActorPool.ps1 -EngineRoot '<UE 5.7 root>' -Companion ActorPoolEditor -NoUnity -SkipAutomation -KeepFixture
+& '<UE 5.7 root>/Engine/Binaries/Win64/UnrealEditor-Cmd.exe' '<temporary ActorPoolHost.uproject>' -d3d11 -Unattended -culture=en '-ExecCmds=Automation RunTests InspectorSlate.PIEWorldSelection' '-TestExit=Automation Test Queue Empty'
+```
+
+Remove the retained temporary `ActorPoolHost` directory after closing that editor.

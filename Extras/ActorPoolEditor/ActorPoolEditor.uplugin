@@ -22,6 +22,14 @@
 			"Name": "ActorPoolEditor",
 			"Type": "Editor",
 			"LoadingPhase": "PostEngineInit"
+		},
+		{
+			"Name": "ActorPoolEditorTests",
+			"Type": "UncookedOnly",
+			"TargetAllowList": [
+				"Editor"
+			],
+			"LoadingPhase": "PostEngineInit"
 		}
 	]
 }
