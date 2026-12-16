@@ -19,6 +19,10 @@ param(
 	[switch] $Package,
 	[switch] $VerifyExamples,
 	[switch] $VerifyWorldTransitions,
+	[ValidateRange(0, 1000)]
+	[int] $TravelSoakCycles = 0,
+	[ValidateRange(0, 7200)]
+	[int] $TravelSoakSeconds = 0,
 	[switch] $VerifyShippingHandles,
 	[switch] $NoUnity,
 	[switch] $SkipAutomation,
@@ -27,6 +31,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$VerifyTravelSoak = $TravelSoakCycles -gt 0 -or $TravelSoakSeconds -gt 0
+$VerifyWorldTransitions = $VerifyWorldTransitions -or $VerifyTravelSoak
 if (($VerifyExamples -or $VerifyWorldTransitions -or $VerifyShippingHandles) -and (-not $Package -or $Project)) {
 	throw 'Packaged runtime probes require the isolated temporary host.'
 }
@@ -77,7 +83,7 @@ function Invoke-Unreal {
 }
 
 function Invoke-HeadlessUnreal {
-	param([string] $Executable, [string[]] $Arguments, [string] $Log)
+	param([string] $Executable, [string[]] $Arguments, [string] $Log, [int] $TimeoutSeconds = $EditorTimeoutSeconds)
 
 	Write-Host "Running $Executable $($Arguments -join ' ')"
 	$StartInfo = [System.Diagnostics.ProcessStartInfo]::new()
@@ -88,10 +94,10 @@ function Invoke-HeadlessUnreal {
 	$StartInfo.Arguments = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
 	$Process = [System.Diagnostics.Process]::Start($StartInfo)
 	try {
-		if (-not $Process.WaitForExit($EditorTimeoutSeconds * 1000)) {
+		if (-not $Process.WaitForExit($TimeoutSeconds * 1000)) {
 			$Process.Kill()
 			$Process.WaitForExit()
-			throw "$Executable exceeded $EditorTimeoutSeconds seconds. Log: $Log"
+			throw "$Executable exceeded $TimeoutSeconds seconds. Log: $Log"
 		}
 		if ($Process.ExitCode -ne 0) {
 			throw "$Executable exited with code $($Process.ExitCode). Log: $Log"
@@ -472,12 +478,48 @@ GlobalDefaultGameMode=/Script/ActorPoolHost.ActorPoolShippingHandleGameMode
 				}
 				if ($VerifyWorldTransitions) {
 					$TransitionLog = Join-Path $Run 'packaged-world-transitions.log'
-					Invoke-HeadlessUnreal $Executables[0].FullName @('/Game/APTravelOrigin?game=/Script/ActorPoolHost.ActorPoolTransitionGameMode',
+					$TransitionArguments = @('/Game/APTravelOrigin?game=/Script/ActorPoolHost.ActorPoolTransitionGameMode',
 						'-Unattended', '-NullRHI', '-NoSound', '-NoSplash',
 						'-APTravelOrigin=/Game/APTravelOrigin', '-APTravelDestination=/Game/APTravelDestination',
 						'-APTravelSublevel=/Game/APTravelSublevel', '-TestExit=ActorPool world transition verification finished',
-						"-AbsLog=$TransitionLog") $TransitionLog
-					if (-not (Select-String -LiteralPath $TransitionLog -Quiet -SimpleMatch 'ActorPool cooked streamed unload and seamless travel verified')) {
+						"-AbsLog=$TransitionLog")
+					if ($TravelSoakCycles -gt 0) {
+						$TransitionArguments += "-APTravelCycles=$TravelSoakCycles"
+					}
+					if ($TravelSoakSeconds -gt 0) {
+						$TransitionArguments += "-APTravelSoakSeconds=$TravelSoakSeconds"
+					}
+					if ($VerifyTravelSoak) {
+						$TransitionResult = Join-Path $Run 'packaged-world-soak.txt'
+						$TransitionArguments += "-APTravelSoakResult=$TransitionResult"
+					}
+					$TransitionTimeout = $EditorTimeoutSeconds
+					if ($TravelSoakSeconds -gt 0) {
+						$TransitionTimeout = [Math]::Max($EditorTimeoutSeconds, $TravelSoakSeconds + 180)
+					}
+					Invoke-HeadlessUnreal $Executables[0].FullName $TransitionArguments $TransitionLog $TransitionTimeout
+					if ($VerifyTravelSoak) {
+						$SoakSummaryPattern = '^ActorPool cooked transition soak verified cycles=(\d+) worlds=(\d+) collections=(\d+) acquired=(\d+) released=(\d+) elapsed=(\d+\.\d+)s$'
+						if (-not (Test-Path -LiteralPath $TransitionResult -PathType Leaf)) {
+							throw "Missing cooked travel soak result $TransitionResult. Log: $TransitionLog"
+						}
+						$Summary = [regex]::Match((Get-Content -LiteralPath $TransitionResult -Raw).Trim(), $SoakSummaryPattern)
+						if (-not $Summary.Success) {
+							throw "Invalid cooked travel soak summary in $TransitionResult."
+						}
+						$Metrics = $Summary.Groups
+						$Cycles = [long] $Metrics[1].Value
+						$Worlds = [long] $Metrics[2].Value
+						$Collections = [long] $Metrics[3].Value
+						$Acquired = [long] $Metrics[4].Value
+						$Released = [long] $Metrics[5].Value
+						$Elapsed = [double]::Parse($Metrics[6].Value, [Globalization.CultureInfo]::InvariantCulture)
+						if ($Cycles -lt [Math]::Max(1, $TravelSoakCycles) -or $Elapsed -lt $TravelSoakSeconds -or
+							$Worlds -ne ($Cycles + 1) -or $Collections -ne $Cycles -or $Acquired -le 0 -or $Acquired -ne $Released) {
+							throw "Cooked travel soak missed its requested duration or failed cycle accounting. Log: $TransitionLog"
+						}
+						Write-Host $Summary.Value
+					} elseif (-not (Select-String -LiteralPath $TransitionLog -Quiet -SimpleMatch 'ActorPool cooked streamed unload and seamless travel verified')) {
 						throw "Cooked world-transition probe failed. Log: $TransitionLog"
 					}
 				}

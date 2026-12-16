@@ -1,17 +1,23 @@
 #include "ActorPoolTransitionGameMode.h"
 
 #include "ActorPoolSubsystem.h"
+#include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LevelStreamingDynamic.h"
 #include "Engine/TargetPoint.h"
 #include "Engine/World.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/CommandLine.h"
+#include "Misc/DefaultValueHelper.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
 
 namespace
 {
+	constexpr int32 SoakBurstSize = 32;
+
 	FActorPoolAcquireResult AcquireOne(UActorPoolSubsystem& Pool, FName Profile, ULevel* Level = nullptr)
 	{
 		FActorPoolDefinition Definition;
@@ -26,7 +32,104 @@ namespace
 		}
 		return Pool.Acquire(Registration.Id, {});
 	}
+
+	FActorPoolId ExerciseBurst(UActorPoolTravelState& State, UActorPoolSubsystem& Pool)
+	{
+		FActorPoolDefinition Definition;
+		Definition.ActorClass = ATargetPoint::StaticClass();
+		Definition.ProfileName = TEXT("TravelSoakBurst");
+		Definition.Options.MaxCapacity = SoakBurstSize;
+		const FActorPoolRegistrationResult Registration = Pool.RegisterPool(Definition);
+		if (!Registration.Succeeded()
+			|| Pool.PrewarmImmediate(Registration.Id, SoakBurstSize, true, EActorPoolCreationBudget::LoadingOverride) != SoakBurstSize)
+		{
+			return {};
+		}
+
+		TSet<TWeakObjectPtr<AActor>> FirstActors;
+		TArray<FActorPoolHandle, TInlineAllocator<SoakBurstSize>> PriorHandles;
+		for (int32 Pass = 0; Pass < 2; ++Pass)
+		{
+			TArray<FActorPoolHandle, TInlineAllocator<SoakBurstSize>> Handles;
+			TSet<TWeakObjectPtr<AActor>> ActiveActors;
+			for (int32 Index = 0; Index < SoakBurstSize; ++Index)
+			{
+				FActorPoolAcquireParams Params;
+				Params.Transform.SetLocation(FVector(100.0 * Index, 100.0 * Pass, 100.0));
+				const FActorPoolAcquireResult Result = Pool.Acquire(Registration.Id, Params);
+				if (!Result.Succeeded() || Pool.Resolve(Result.Handle) != Result.Actor || ActiveActors.Contains(Result.Actor))
+				{
+					return {};
+				}
+				ActiveActors.Add(Result.Actor);
+				Handles.Add(Result.Handle);
+				++State.BurstAcquired;
+			}
+			if (Pool.GetStats(Registration.Id).Active != SoakBurstSize || !Pool.ValidatePool(Registration.Id))
+			{
+				return {};
+			}
+			if (Pass == 0)
+			{
+				FirstActors = MoveTemp(ActiveActors);
+				PriorHandles = Handles;
+			}
+			else
+			{
+				for (const TWeakObjectPtr<AActor>& Actor : ActiveActors)
+				{
+					if (!FirstActors.Contains(Actor))
+					{
+						return {};
+					}
+				}
+				for (const FActorPoolHandle& Prior : PriorHandles)
+				{
+					if (Pool.Resolve(Prior))
+					{
+						return {};
+					}
+				}
+			}
+
+			for (const FActorPoolHandle& Handle : Handles)
+			{
+				if (Pool.Release(Handle, EActorPoolReleaseReason::Completed) != EActorPoolReleaseResult::Released
+					|| Pool.Resolve(Handle))
+				{
+					return {};
+				}
+				++State.BurstReleased;
+			}
+		}
+
+		const FActorPoolStats Stats = Pool.GetStats(Registration.Id);
+		return Stats.Live == SoakBurstSize && Stats.Free == SoakBurstSize && Pool.ValidatePool(Registration.Id)
+			? Registration.Id
+			: FActorPoolId{};
+	}
 } // namespace
+
+void UActorPoolTravelState::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	FCoreUObjectDelegates::GetPostPurgeGarbageDelegate().AddUObject(this, &UActorPoolTravelState::OnGarbageCollected);
+}
+
+void UActorPoolTravelState::Deinitialize()
+{
+	FCoreUObjectDelegates::GetPostPurgeGarbageDelegate().RemoveAll(this);
+	Super::Deinitialize();
+}
+
+void UActorPoolTravelState::OnGarbageCollected()
+{
+	if (bAwaitingCollection)
+	{
+		bAwaitingCollection = false;
+		++CompletedCollections;
+	}
+}
 
 AActorPoolTransitionGameMode::AActorPoolTransitionGameMode()
 {
@@ -75,6 +178,9 @@ void AActorPoolTransitionGameMode::Tick(float DeltaSeconds)
 		case EActorPoolTransitionStage::UnloadSublevel:
 			TravelAfterUnload(State, *Pool);
 			break;
+		case EActorPoolTransitionStage::CollectGarbage:
+			CheckCollection(State, *Pool);
+			break;
 		case EActorPoolTransitionStage::SeamlessTravel:
 			CheckDestination(State, *Pool);
 			break;
@@ -85,14 +191,36 @@ void AActorPoolTransitionGameMode::Tick(float DeltaSeconds)
 
 void AActorPoolTransitionGameMode::StartOrigin(UActorPoolTravelState& State, UActorPoolSubsystem& Pool)
 {
-	FString Origin;
-	FString Sublevel;
-	if (!FParse::Value(FCommandLine::Get(), TEXT("APTravelOrigin="), Origin)
-		|| !FParse::Value(FCommandLine::Get(), TEXT("APTravelDestination="), State.Destination)
-		|| !FParse::Value(FCommandLine::Get(), TEXT("APTravelSublevel="), Sublevel)
-		|| GetWorld()->GetPackage()->GetName() != Origin)
+	if (State.CompletedCycles == 0)
 	{
-		Complete(State, false, TEXT("missing fixture map paths or unexpected origin"));
+		const TCHAR* CommandLine = FCommandLine::Get();
+		if (!FParse::Value(CommandLine, TEXT("APTravelOrigin="), State.Origin)
+			|| !FParse::Value(CommandLine, TEXT("APTravelDestination="), State.Destination)
+			|| !FParse::Value(CommandLine, TEXT("APTravelSublevel="), State.Sublevel))
+		{
+			Complete(State, false, TEXT("missing fixture map paths"));
+			return;
+		}
+		FString Cycles;
+		FString Seconds;
+		const bool bHasCycles = FParse::Value(CommandLine, TEXT("APTravelCycles="), Cycles);
+		const bool bHasSeconds = FParse::Value(CommandLine, TEXT("APTravelSoakSeconds="), Seconds);
+		if ((bHasCycles && (!FDefaultValueHelper::ParseInt(Cycles, State.MinimumCycles) || State.MinimumCycles < 1))
+			|| (bHasSeconds && (!FDefaultValueHelper::ParseInt(Seconds, State.MinimumSeconds) || State.MinimumSeconds < 1)))
+		{
+			Complete(State, false, TEXT("soak cycle and elapsed-time goals must be positive integers"));
+			return;
+		}
+		State.bSoak = bHasCycles || bHasSeconds;
+		if (State.bSoak)
+		{
+			FParse::Value(CommandLine, TEXT("APTravelSoakResult="), State.SoakResultPath);
+		}
+		State.StartedAt = FPlatformTime::Seconds();
+	}
+	if (GetWorld()->GetPackage()->GetName() != State.Origin)
+	{
+		Complete(State, false, TEXT("unexpected origin world"));
 		return;
 	}
 
@@ -103,10 +231,26 @@ void AActorPoolTransitionGameMode::StartOrigin(UActorPoolTravelState& State, UAc
 		return;
 	}
 	State.OriginLease = OriginActor.Handle;
+	if (State.bSoak)
+	{
+		if (State.CompletedCycles > 0 && State.OriginLease.WorldEpoch != State.ExpectedEpoch)
+		{
+			Complete(State, false, TEXT("next cycle started in a different epoch than the verified destination"));
+			return;
+		}
+		if (State.CompletedCycles == 0)
+		{
+			State.VerifiedWorlds = 1;
+		}
+	}
 	State.Deadline = FPlatformTime::Seconds() + 60.0;
 
 	bool bRequested = false;
-	Stream = ULevelStreamingDynamic::LoadLevelInstance(GetWorld(), Sublevel, FVector::ZeroVector, FRotator::ZeroRotator, bRequested);
+	const FString InstanceName = State.bSoak
+		? (State.CompletedCycles % 2 == 0 ? TEXT("ActorPoolSoakSublevelOrigin") : TEXT("ActorPoolSoakSublevelDestination"))
+		: FString{};
+	Stream = ULevelStreamingDynamic::LoadLevelInstance(
+		GetWorld(), State.Sublevel, FVector::ZeroVector, FRotator::ZeroRotator, bRequested, InstanceName);
 	if (!bRequested || !Stream.IsValid())
 	{
 		Complete(State, false, TEXT("could not request cooked sublevel"));
@@ -149,7 +293,44 @@ void AActorPoolTransitionGameMode::TravelAfterUnload(UActorPoolTravelState& Stat
 	}
 	UE_LOG(LogTemp, Display, TEXT("ActorPool streamed-level lease invalidated while the origin lease stayed active"));
 
+	if (!State.bSoak)
+	{
+		BeginTravel(State);
+		return;
+	}
+
+	BurstPool = ExerciseBurst(State, Pool);
+	if (!BurstPool.IsSet())
+	{
+		Complete(State, false, TEXT("burst acquisition, warm reuse, or release invariant failed"));
+		return;
+	}
+
+	State.Stage = EActorPoolTransitionStage::CollectGarbage;
+	State.bAwaitingCollection = true;
+	GEngine->ForceGarbageCollection(true);
+}
+
+void AActorPoolTransitionGameMode::CheckCollection(UActorPoolTravelState& State, UActorPoolSubsystem& Pool)
+{
+	if (State.bAwaitingCollection)
+	{
+		return;
+	}
+	const FActorPoolStats Stats = Pool.GetStats(BurstPool);
+	if (!Pool.Resolve(State.OriginLease) || Pool.Resolve(StreamLease)
+		|| Stats.Live != SoakBurstSize || Stats.Free != SoakBurstSize || !Pool.ValidatePool(BurstPool))
+	{
+		Complete(State, false, TEXT("garbage collection invalidated a retained actor or violated pool invariants"));
+		return;
+	}
+	BeginTravel(State);
+}
+
+void AActorPoolTransitionGameMode::BeginTravel(UActorPoolTravelState& State)
+{
 	State.Stage = EActorPoolTransitionStage::SeamlessTravel;
+	State.bPostSeamlessTravel = false;
 	const FString TravelURL = State.Destination + TEXT("?game=") + GetClass()->GetPathName();
 	if (!GetWorld()->ServerTravel(TravelURL, true))
 	{
@@ -176,12 +357,49 @@ void AActorPoolTransitionGameMode::CheckDestination(UActorPoolTravelState& State
 		Complete(State, false, TEXT("destination could not lease and release an actor in a new epoch"));
 		return;
 	}
+	if (State.bSoak)
+	{
+		const uint64 Epoch = Destination.Handle.WorldEpoch;
+		if (Epoch <= State.OriginLease.WorldEpoch)
+		{
+			Complete(State, false, TEXT("a revisited map did not advance the world epoch"));
+			return;
+		}
+		State.ExpectedEpoch = Epoch;
+		++State.VerifiedWorlds;
+		++State.CompletedCycles;
+		const double Elapsed = FPlatformTime::Seconds() - State.StartedAt;
+		if (State.CompletedCycles < State.MinimumCycles || Elapsed < State.MinimumSeconds)
+		{
+			Swap(State.Origin, State.Destination);
+			State.Stage = EActorPoolTransitionStage::Start;
+			return;
+		}
+		if (State.CompletedCollections != State.CompletedCycles || State.BurstAcquired != State.BurstReleased
+			|| State.BurstReleased != static_cast<uint64>(State.CompletedCycles) * SoakBurstSize * 2
+			|| State.VerifiedWorlds != State.CompletedCycles + 1)
+		{
+			Complete(State, false, TEXT("soak metrics do not account for every completed cycle"));
+			return;
+		}
+		const FString Summary = FString::Printf(
+			TEXT("ActorPool cooked transition soak verified cycles=%d worlds=%d collections=%d acquired=%llu released=%llu elapsed=%.3fs"),
+			State.CompletedCycles, State.VerifiedWorlds, State.CompletedCollections, State.BurstAcquired, State.BurstReleased, Elapsed);
+		if (!State.SoakResultPath.IsEmpty()
+			&& !FFileHelper::SaveStringToFile(Summary, *State.SoakResultPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+		{
+			Complete(State, false, TEXT("could not write the cooked transition soak summary"));
+			return;
+		}
+		UE_LOG(LogTemp, Display, TEXT("%s"), *Summary);
+	}
 	Complete(State, true, TEXT("ActorPool cooked streamed unload and seamless travel verified"));
 }
 
 void AActorPoolTransitionGameMode::Complete(UActorPoolTravelState& State, bool bSuccess, const TCHAR* Message)
 {
 	State.Stage = EActorPoolTransitionStage::Finished;
+	State.bAwaitingCollection = false;
 	if (bSuccess)
 	{
 		UE_LOG(LogTemp, Display, TEXT("%s"), Message);
