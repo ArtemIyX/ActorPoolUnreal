@@ -10,6 +10,6 @@ public class ActorPool : ModuleRules
 		
 		CppStandard = CppStandardVersion.Cpp20;
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "DeveloperSettings" });
-		PrivateDependencyModuleNames.AddRange(new[] { "NetCore", "PhysicsCore" });
+		PrivateDependencyModuleNames.Add("PhysicsCore");
 	}
 }
