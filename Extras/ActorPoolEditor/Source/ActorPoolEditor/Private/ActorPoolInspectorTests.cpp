@@ -34,7 +34,6 @@ namespace ActorPool::Editor
 			{
 				if (World)
 				{
-					World->BeginTearingDown();
 					World->DestroyWorld(false);
 					GEngine->DestroyWorldContext(World);
 				}
