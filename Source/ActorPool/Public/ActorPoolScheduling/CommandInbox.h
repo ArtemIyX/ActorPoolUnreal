@@ -225,7 +225,13 @@ namespace ActorPool::Scheduling
 			}
 		}
 
-		size_t PendingCount() const
+		bool HasWork() const
+	{
+		std::lock_guard Lock(Mutex);
+		return Pending > 0 || Ready > 0;
+	}
+
+	size_t PendingCount() const
 		{
 			std::lock_guard Lock(Mutex);
 			return Pending;
