@@ -741,6 +741,10 @@ FActorPoolAcquireResult UActorPoolSubsystem::AcquireInitialized(FActorPoolId Id,
 	{
 		return Fail(EError::InvalidParameters);
 	}
+	if (Pool->Storage.IsGenerationExhausted())
+	{
+		return Fail(EError::GenerationExhausted);
+	}
 
 	TGuardValue Mutation(Registry->bMutating, true);
 	ON_SCOPE_EXIT

@@ -206,6 +206,20 @@ namespace
 		REQUIRE(!NearWrap.Resolve({ InvalidSlot, 1 }));
 		REQUIRE(NearWrap.Validate());
 
+		FSlotStorage FinalLease(1, nullptr, std::numeric_limits<std::uint64_t>::max() - 1);
+		CreateFree(FinalLease);
+		REQUIRE(!FinalLease.IsGenerationExhausted());
+		const FLease Active = Acquire(FinalLease);
+		REQUIRE(FinalLease.IsGenerationExhausted());
+		REQUIRE(Active.Generation == std::numeric_limits<std::uint64_t>::max());
+		FLease Retry = Active;
+		REQUIRE(FinalLease.BeginAcquire(Retry) == EResult::GenerationExhausted);
+		REQUIRE(Retry == FLease{});
+		REQUIRE(FinalLease.Resolve(Active));
+		REQUIRE(FinalLease.GetCounts().Active == 1);
+		Release(FinalLease, Active);
+		REQUIRE(FinalLease.Validate());
+
 		FSlotStorage Pool(256);
 		REQUIRE(Pool.Reserve(256));
 		for (int Index = 0; Index < 256; ++Index)
