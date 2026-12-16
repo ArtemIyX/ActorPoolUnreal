@@ -30,7 +30,24 @@ namespace
 	using ActorPool::Lifecycle::FActivationPlan;
 	using namespace ActorPool::Scheduling;
 
-	uint64 NextWorldEpoch = 0;
+	uint64 LastWorldEpoch = 0;
+
+	constexpr uint64 IssueWorldEpoch(uint64& LastEpoch)
+	{
+		if (LastEpoch == MAX_uint64)
+		{
+			return 0;
+		}
+		return ++LastEpoch;
+	}
+
+	static_assert([] {
+		uint64 FreshEpoch = 0;
+		uint64 NearExhaustion = MAX_uint64 - 2;
+		return IssueWorldEpoch(FreshEpoch) == 1 && IssueWorldEpoch(NearExhaustion) == MAX_uint64 - 1
+			&& IssueWorldEpoch(NearExhaustion) == MAX_uint64 && IssueWorldEpoch(NearExhaustion) == 0
+			&& IssueWorldEpoch(NearExhaustion) == 0 && NearExhaustion == MAX_uint64;
+	}());
 
 	struct FPoolKey
 	{
@@ -237,13 +254,14 @@ bool UActorPoolSubsystem::DoesSupportWorldType(EWorldType::Type WorldType) const
 void UActorPoolSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
-	if (NextWorldEpoch == MAX_uint64)
+	const uint64 Epoch = IssueWorldEpoch(LastWorldEpoch);
+	if (Epoch == 0)
 	{
 		UE_LOG(LogActorPool, Error, TEXT("ActorPool world identity exhausted"));
 		return;
 	}
 	const UActorPoolSettings& Settings = *GetDefault<UActorPoolSettings>();
-	Registry.Reset(new FActorPoolRegistry(++NextWorldEpoch, FMath::Max(1, Settings.MaxWorldLiveActors)));
+	Registry.Reset(new FActorPoolRegistry(Epoch, FMath::Max(1, Settings.MaxWorldLiveActors)));
 	if (Settings.InboxCapacity > 0)
 	{
 		Registry->Inbox = MakeShared<FCommandInbox, ESPMode::ThreadSafe>(Registry->Epoch, Settings.InboxCapacity);
