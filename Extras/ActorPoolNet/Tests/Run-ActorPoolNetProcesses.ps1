@@ -171,6 +171,9 @@ try {
 			if ($Relevancy -and -not (Select-String -LiteralPath $ServerLog -Pattern 'ActorPoolNetProcess RELEVANCY_OBSERVED' -SimpleMatch -Quiet)) {
 				throw "Relevancy checkpoint missing in $ServerLog"
 			}
+			if (-not (Select-String -LiteralPath $ServerLog -Pattern "ActorPoolNetProcess POOL_MODES $ServerMode LocalAccepted ServerOnlyAccepted\s*$" -Quiet)) {
+				throw "Authoritative Local and ServerOnly admission was not verified in $ServerLog"
+			}
 			$ExpectedClientBackend = if ($Backend -eq 'ReplicationGraph') { 'Generic' } else { $Backend }
 			$PeerLogs = @(
 				@{ Path = $ServerLog; Marker = "ActorPoolNetProcess BACKEND Server $Backend" },
@@ -182,6 +185,9 @@ try {
 				$LogPath = $PeerLog.Path
 				if (-not (Select-String -LiteralPath $LogPath -Pattern ($PeerLog.Marker + '\s*$') -Quiet)) {
 					throw "Actual backend identity was not verified in $LogPath"
+				}
+				if ($LogPath -ne $ServerLog -and -not (Select-String -LiteralPath $LogPath -Pattern 'ActorPoolNetProcess POOL_MODES Client LocalAccepted ServerOnlyRejected\s*$' -Quiet)) {
+					throw "Remote Local admission and ServerOnly rejection were not verified in $LogPath"
 				}
 				if ($PacketLagMs -gt 0 -and -not (Select-String -LiteralPath $LogPath -Pattern "PktLag set to $PacketLagMs" -SimpleMatch -Quiet)) {
 					throw "Packet lag configuration unverified in $LogPath"

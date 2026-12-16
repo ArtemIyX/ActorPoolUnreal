@@ -65,7 +65,7 @@ private:
 	int64 LastDormantIncarnation = 0;
 	double LastObservedMotionX = 0.0;
 	bool bCheckedBackend = false;
-	bool bBackendMatches = false;
+	bool bClientFixtureReady = false;
 	bool bReportedRemoval = false;
 	bool bReportedTrimRemoval = false;
 	bool bSawServerOnlyReplica = false;

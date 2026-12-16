@@ -8,6 +8,7 @@
 #include "Engine/NetDriver.h"
 #include "Engine/NetworkObjectList.h"
 #include "Engine/ReplicationDriver.h"
+#include "Engine/TargetPoint.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
@@ -32,6 +33,45 @@ namespace
 		FString Peer;
 		FParse::Value(FCommandLine::Get(), TEXT("ActorPoolPeer="), Peer);
 		return Peer;
+	}
+
+	bool VerifyLocalPool(UActorPoolSubsystem& Service)
+	{
+		FActorPoolDefinition Definition;
+		Definition.ActorClass = ATargetPoint::StaticClass();
+		Definition.ProfileName = TEXT("NetworkProcessLocalFixture");
+		Definition.Options.NetworkMode = EActorPoolNetworkMode::Local;
+		Definition.Options.MaxCapacity = 1;
+		const FActorPoolRegistrationResult Registration = Service.RegisterPool(Definition);
+		if (!Registration.Succeeded() || Service.PrewarmImmediate(Registration.Id, 1) != 1)
+		{
+			return false;
+		}
+		const FActorPoolAcquireResult Result = Service.Acquire(Registration.Id, {});
+		return Result.Succeeded() && Result.Actor->GetWorld() == Service.GetWorld() && !Result.Actor->GetIsReplicated() && Service.Release(Result.Handle, EActorPoolReleaseReason::Completed) == EActorPoolReleaseResult::Released;
+	}
+
+	bool VerifyClientPoolModes(UWorld& World)
+	{
+		UActorPoolSubsystem* Service = World.GetSubsystem<UActorPoolSubsystem>();
+		if (World.GetNetMode() != NM_Client || !Service || !VerifyLocalPool(*Service))
+		{
+			UE_LOG(LogActorPoolNetProcess, Error, TEXT("ActorPoolNetProcess FAIL: Remote Local profile did not complete a lease"));
+			return false;
+		}
+		FActorPoolDefinition Definition;
+		Definition.ActorClass = ATargetPoint::StaticClass();
+		Definition.ProfileName = TEXT("NetworkProcessLocalFixture");
+		Definition.Options.NetworkMode = EActorPoolNetworkMode::ServerOnly;
+		Definition.Options.MaxCapacity = 1;
+		const FActorPoolRegistrationResult Registration = Service->RegisterPool(Definition);
+		if (Registration.Error != EActorPoolRegistrationError::UnsupportedMode || Registration.Id.IsSet())
+		{
+			UE_LOG(LogActorPoolNetProcess, Error, TEXT("ActorPoolNetProcess FAIL: Remote ServerOnly profile was not rejected by mode"));
+			return false;
+		}
+		UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess POOL_MODES Client LocalAccepted ServerOnlyRejected"));
+		return true;
 	}
 
 	bool VerifyFixtureBackend(const UNetDriver& Driver, bool bServer)
@@ -97,14 +137,14 @@ void AActorPoolProcessController::PlayerTick(float DeltaSeconds)
 	if (!bCheckedBackend)
 	{
 		const UNetDriver* Driver = GetWorld()->GetNetDriver();
-		if (!Driver)
+		if (!Driver || !GetWorld()->HasBegunPlay())
 		{
 			return;
 		}
 		bCheckedBackend = true;
-		bBackendMatches = VerifyFixtureBackend(*Driver, false);
+		bClientFixtureReady = VerifyFixtureBackend(*Driver, false) && VerifyClientPoolModes(*GetWorld());
 	}
-	if (!bBackendMatches)
+	if (!bClientFixtureReady)
 	{
 		return;
 	}
@@ -451,11 +491,14 @@ void AActorPoolNetworkTestGameMode::StartFirstLease(AActorPoolProcessController&
 		return;
 	}
 
-	if (!StartServerOnlyLease(*Service))
+	const ENetMode Mode = GetWorld()->GetNetMode();
+	if ((Mode != NM_ListenServer && Mode != NM_DedicatedServer) || !VerifyLocalPool(*Service) || !StartServerOnlyLease(*Service))
 	{
-		Fail(TEXT("The ServerOnly comparison actor could not start a non-replicated lease"));
+		Fail(TEXT("The authoritative world did not admit both Local and ServerOnly leases"));
 		return;
 	}
+	UE_LOG(LogActorPoolNetProcess, Display, TEXT("ActorPoolNetProcess POOL_MODES %s LocalAccepted ServerOnlyAccepted"),
+		Mode == NM_DedicatedServer ? TEXT("Dedicated") : TEXT("Listen"));
 
 	FirstInstigator = GetWorld()->SpawnActor<AActorPoolProcessInstigator>(FVector(OriginalInstigatorX, 0.0, 0.0), FRotator::ZeroRotator);
 	if (!FirstInstigator)
