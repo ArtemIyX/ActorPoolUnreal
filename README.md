@@ -1,12 +1,7 @@
 <div align="center">
 
-<!-- Replace this placeholder with:
-<img src="Resources/ActorPoolHeader.png" alt="ActorPool banner" width="100%">
--->
 
-<p><em>Header image placeholder</em></p>
-
-<h1>ActorPool</h1>
+<img src="Resources/SocialPreview.jpg" alt="ActorPool banner" width="1280">
 
 <p>World-scoped actor pooling for Unreal Engine, with generation-safe leases for C++ and Blueprint.</p>
 
@@ -155,27 +150,6 @@ Each companion is a separate plugin under `Extras`. To enable one, place its fol
 | [ActorPoolNiagara](Extras/ActorPoolNiagara/README.md) | Niagara simulation reset and reuse for supported effect actors. |
 | [ActorPoolBenchmarks](Extras/ActorPoolBenchmarks/README.md) | Cooked lifecycle and occupancy workloads with raw measurements for native and pooled actors. |
 
-## Migrating from 1.x
-
-Replace `AAbstractActorPool` manager actors with pool registration in the owning world. Move class, prewarm, and capacity settings into profiles. Replace `GetActorFromPool` and pointer-based return with acquisition and release through a lease. Convert delayed callbacks to resolve the lease before applying gameplay state.
-
-Rewire the affected Blueprint nodes and maps, then compile and resave the migrated assets in the consuming project. Revisit any workflow that depended on replicated pool membership or client-side creation. See the [changelog](CHANGELOG.md) for the API changes.
-
-## Verification
-
-The [test report](Documentation/TestReport.md) records the tested revisions, results, and remaining gates. Recorded passes include 61 Win64 headless tests, cooked Win64 Development and Shipping, and separate Niagara, AI, and inspector checks. The report also records the remaining cooked travel soak and Unreal Linux qualification work.
-
-For a headless check in a consuming Win64 project with ActorPool enabled, build its Development Editor target, then run its uncooked automation tests.
-
-```powershell
-& '<UE root>/Engine/Binaries/Win64/UnrealEditor-Cmd.exe' '<project>.uproject' `
-    -Unattended -NoP4 -NullRHI `
-    '-ExecCmds=Automation RunTests ActorPool' `
-    '-TestExit=Automation Test Queue Empty' `
-    '-ReportExportPath=<output directory>'
-```
-
-For engine and network measurements, see the [benchmark companion](Extras/ActorPoolBenchmarks/README.md) and [network-cost report](Extras/ActorPoolNet/Tests/NetworkCost.md). Pilot pooling with your own actor's reset work and expected concurrency before choosing capacity.
 
 ## License
 
