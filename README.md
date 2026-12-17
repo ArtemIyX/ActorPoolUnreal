@@ -9,8 +9,8 @@
   <a href="#requirements"><img alt="Unreal Engine 5.7" src="https://img.shields.io/badge/Unreal_Engine-5.7-0E1128?logo=unrealengine&amp;logoColor=white"></a>
   <a href="#c-quick-start"><img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&amp;logoColor=white"></a>
   <a href="#blueprint-quick-start"><img alt="Blueprint support" src="https://img.shields.io/badge/Blueprint-Supported-2563EB"></a>
-  <a href="CHANGELOG.md"><img alt="Version 2.0.0 preview" src="https://img.shields.io/badge/Version-2.0.0_preview-7C3AED"></a>
-  <a href="Documentation/TestReport.md"><img alt="Win64 test report" src="https://img.shields.io/badge/Win64-Test_report-238636"></a>
+  <a href="ActorPool.uplugin"><img alt="Version 2.0.0 preview" src="https://img.shields.io/badge/Version-2.0.0_preview-7C3AED"></a>
+  <a href="#testing"><img alt="Win64 automation tests" src="https://img.shields.io/badge/Tests-61%2F61_passed-238636"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-green"></a>
 </p>
 
@@ -19,7 +19,7 @@
   <a href="#c-quick-start">C++</a> ·
   <a href="#blueprint-quick-start">Blueprint</a> ·
   <a href="#plugin-modules">Modules</a> ·
-  <a href="Documentation/TestReport.md">Testing</a>
+  <a href="#testing">Testing</a>
 </p>
 
 </div>
@@ -40,7 +40,7 @@ ActorPool reuses actor instances when gameplay repeatedly spawns and removes the
 | --- | --- |
 | Unreal Engine | UE 5.7. The recorded Win64 verification used UE 5.7.4. |
 | C++ | C++20 and the compiler toolchain required by your UE installation to build the plugin from source. |
-| Status | `2.0.0-preview`. See the [test report](Documentation/TestReport.md) for verified configurations and open release checks. |
+| Status | `2.0.0-preview`. See [Testing](#testing) for verified configurations. |
 | Platforms | Win64 Development Editor and cooked Win64 Development and Shipping were verified. Unreal Linux Client and Dedicated Server builds remain unverified. |
 
 ## Installation
@@ -146,13 +146,35 @@ When upgrading from a version that distributed integrations as separate plugins,
 
 | Module | Type | What it provides |
 | --- | --- | --- |
-| `ActorPool` | Runtime | Core world subsystem, leases, profiles, scheduling, and Blueprint interface. |
-| [ActorPoolNet](Documentation/Modules/ActorPoolNet/README.md) | Runtime | Authoritative replicated actor lifetimes and versioned poses. Select the backend and adapter according to the test evidence. Dormant Idle was exercised with Generic replication. |
-| [ActorPoolEditor](Documentation/Modules/ActorPoolEditor/README.md) | Editor | PIE pool inspection, maintenance actions, profile validation, and CSV export. |
-| [ActorPoolAI](Documentation/Modules/ActorPoolAI/README.md) | Runtime | Pooled pawn and controller pairs with possession and path-following cleanup for supported archetypes. |
-| [ActorPoolNiagara](Documentation/Modules/ActorPoolNiagara/README.md) | Runtime | Niagara simulation reset and reuse for supported effect actors. |
-| [ActorPoolBenchmarks](Documentation/Modules/ActorPoolBenchmarks/README.md) | RuntimeNoCommandlet | Cooked lifecycle and occupancy workloads with raw measurements for native and pooled actors. |
+| [ActorPool](Source/ActorPool/) | Runtime | Core world subsystem, leases, profiles, scheduling, and Blueprint interface. |
+| [ActorPoolNet](Source/ActorPoolNet/) | Runtime | Authoritative replicated actor lifetimes, versioned poses, and opt-in dormant profiles for Generic replication. |
+| [ActorPoolEditor](Source/ActorPoolEditor/) | Editor | PIE pool inspection, maintenance actions, profile validation, and CSV export. |
+| [ActorPoolAI](Source/ActorPoolAI/) | Runtime | Pooled pawn and controller pairs with possession and path-following cleanup for supported archetypes. |
+| [ActorPoolNiagara](Source/ActorPoolNiagara/) | Runtime | Niagara simulation reset and reuse for supported CPU effect actors. |
+| [ActorPoolBenchmarks](Source/ActorPoolBenchmarks/) | RuntimeNoCommandlet | Cooked lifecycle and occupancy workloads with raw measurements for native and pooled actors. |
 
+Open **Actor Pool Inspector** from the editor's Window menu to monitor pools during PIE. Register the appropriate AI, networking, or Niagara adapter through its module API before registering profiles that use it. Launch a standalone game with `-ActorPoolBenchmark` to enable the benchmark workload.
+
+## Testing
+
+The unified plugin was verified on Unreal Engine 5.7.4 for Win64 using an isolated temporary project.
+
+| Check | Result |
+| --- | --- |
+| Development Editor build (non-unity) | Passed |
+| Headless automation | 61/61 passed |
+| Development and Shipping builds and packaging | Passed |
+| Cooked editor and test module exclusion | Passed |
+| Development packaged game startup | Passed |
+| Generic listen-server replication and registered subobject tests | Passed |
+
+To run automation locally, build a Development Editor target with ActorPool enabled, then run `ActorPool` in the Session Frontend Automation tab or from the command line.
+
+```powershell
+& '<UE root>/Engine/Binaries/Win64/UnrealEditor-Cmd.exe' '<project.uproject>' `
+    -Unattended -NoP4 -NullRHI -NoSound `
+    '-ExecCmds=Automation RunTests ActorPool' '-TestExit=Automation Test Queue Empty'
+```
 
 ## License
 
