@@ -18,8 +18,8 @@
   <a href="#installation">Installation</a> ·
   <a href="#c-quick-start">C++</a> ·
   <a href="#blueprint-quick-start">Blueprint</a> ·
-  <a href="#optional-companions">Companions</a> ·
-  <a href="#verification">Testing</a>
+  <a href="#plugin-modules">Modules</a> ·
+  <a href="Documentation/TestReport.md">Testing</a>
 </p>
 
 </div>
@@ -54,7 +54,7 @@ CppStandard = CppStandardVersion.Cpp20;
 PrivateDependencyModuleNames.Add("ActorPool");
 ```
 
-The core runtime works in a consuming project with just the ActorPool plugin enabled. Enable [optional companions](#optional-companions) individually when you need their integrations.
+Enabling ActorPool includes its integration modules and the Niagara engine plugin. Editor builds also enable Data Validation. Add the relevant [module](#plugin-modules) to your consuming module's dependencies when using its C++ API.
 
 ## C++ quick start
 
@@ -134,21 +134,24 @@ Put per-use work in lifecycle hooks. Construction scripts and `BeginPlay` can ru
 | **Exhaustion** | `Reject` is the default. `Expand` and forced recycling policies require deliberate configuration. Branch on failed acquisition. |
 | **Placement** | `TeleportAlways` is the default. Validated placement requires a supported collision shape or adapter. |
 | **Lifetime and clock** | Configure expiration using game time or real time. Expiration is processed under a scheduler budget. |
-| **Network Mode** | `Local` creates a world-local pool. `ServerOnly` supports nonreplicated actors on the authority. Use the Net companion for its qualified replicated actor patterns. |
+| **Network Mode** | `Local` creates a world-local pool. `ServerOnly` supports nonreplicated actors on the authority. Use `ActorPoolNet` for its qualified replicated actor patterns. |
 
 World-wide caps and scheduling quotas live in the Actor Pool project settings. Default world limits include 4,096 live actors and 16,384 metadata slots. Default spawn and destroy budgets are 32 each per frame. Profile limits and world limits both apply. In Development builds, use `ActorPool.List` and `ActorPool.Validate <PoolId>` in the relevant world's console.
 
-## Optional companions
+## Plugin modules
 
-Each companion is a separate plugin under `Extras`. To enable one, place its folder under your project's `Plugins` directory alongside `ActorPool`, then enable it in the Plugins window.
+All modules ship in one ActorPool plugin under `Source`. C++ dependencies can target each runtime integration individually. Adapter registration and benchmark execution remain opt-in. The inspector loads in the editor, and the five uncooked test modules are excluded from packaged games.
 
-| Companion | What it provides |
-| --- | --- |
-| [ActorPoolNet](Extras/ActorPoolNet/README.md) | Authoritative replicated actor lifetimes and versioned poses. Select the backend and adapter according to the test evidence. Dormant Idle was exercised with Generic replication. |
-| [ActorPoolEditor](Extras/ActorPoolEditor/README.md) | PIE pool inspection, maintenance actions, profile validation, and CSV export. |
-| [ActorPoolAI](Extras/ActorPoolAI/README.md) | Pooled pawn and controller pairs with possession and path-following cleanup for supported archetypes. |
-| [ActorPoolNiagara](Extras/ActorPoolNiagara/README.md) | Niagara simulation reset and reuse for supported effect actors. |
-| [ActorPoolBenchmarks](Extras/ActorPoolBenchmarks/README.md) | Cooked lifecycle and occupancy workloads with raw measurements for native and pooled actors. |
+When upgrading from a version that distributed integrations as separate plugins, remove the old sibling plugin copies and their project plugin references before building. Keep the existing C++ module dependencies and enable `ActorPool` in the project.
+
+| Module | Type | What it provides |
+| --- | --- | --- |
+| `ActorPool` | Runtime | Core world subsystem, leases, profiles, scheduling, and Blueprint interface. |
+| [ActorPoolNet](Documentation/Modules/ActorPoolNet/README.md) | Runtime | Authoritative replicated actor lifetimes and versioned poses. Select the backend and adapter according to the test evidence. Dormant Idle was exercised with Generic replication. |
+| [ActorPoolEditor](Documentation/Modules/ActorPoolEditor/README.md) | Editor | PIE pool inspection, maintenance actions, profile validation, and CSV export. |
+| [ActorPoolAI](Documentation/Modules/ActorPoolAI/README.md) | Runtime | Pooled pawn and controller pairs with possession and path-following cleanup for supported archetypes. |
+| [ActorPoolNiagara](Documentation/Modules/ActorPoolNiagara/README.md) | Runtime | Niagara simulation reset and reuse for supported effect actors. |
+| [ActorPoolBenchmarks](Documentation/Modules/ActorPoolBenchmarks/README.md) | RuntimeNoCommandlet | Cooked lifecycle and occupancy workloads with raw measurements for native and pooled actors. |
 
 
 ## License

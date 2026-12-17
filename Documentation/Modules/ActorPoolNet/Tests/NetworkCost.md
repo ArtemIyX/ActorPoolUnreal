@@ -1,17 +1,13 @@
 # Generic replication network cost
 
-Build a temporary ActorPoolNet fixture, then point the runner at its generated project. The test game mode belongs to the uncooked test module. The runner launches a dedicated-mode Editor server and one real loopback client for each case.
+Build the Development Editor target of a project with ActorPool enabled, then point the runner at its `.uproject`. The test game mode belongs to the uncooked test module. The runner launches a dedicated-mode Editor server and one real loopback client for each case.
 
 ```powershell
-.\Tests\Scripts\Verify-ActorPool.ps1 -EngineRoot $EngineRoot `
-    -Companion ActorPoolNet -OutputRoot (Join-Path $env:TEMP 'APCost') `
-    -SkipAutomation -KeepFixture
-
-.\Extras\ActorPoolNet\Tests\Run-ActorPoolNetCost.ps1 -EngineRoot $EngineRoot `
+.\Documentation\Modules\ActorPoolNet\Tests\Run-ActorPoolNetCost.ps1 -EngineRoot $EngineRoot `
     -Project $FixtureProject -Repetitions 3 -BasePort 19215
 ```
 
-Set `$FixtureProject` to the generated `.uproject` reported by the verification script. Choose unused loopback ports. Keep the runner's evidence directory and remove the generated host once all peers have stopped.
+Set `$FixtureProject` to the built project's `.uproject`. Choose unused loopback ports. Keep the runner's evidence directory.
 
 Each case runs 16 actor lifetimes with the same transforms, one visible phase and one inactive phase per lifetime, and a minimum 125 ms between phase changes. The observer verifies each step before acknowledging it. Measurement starts after connection setup and warm pool creation and ends after the final inactive acknowledgement and its send window. The fixture accepts one stable connection and fails on reconnect, disconnect, unexpected presentation, incomplete acknowledgement, or missing counter deltas.
 

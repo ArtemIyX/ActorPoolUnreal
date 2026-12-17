@@ -5,7 +5,7 @@
 - Replace manager-actor pooling with a world subsystem and registered pool definitions. Lease handles include a world epoch and acquisition generation.
 - Configure retention, admission, placement, and lifecycle through profiles. Add bounded prewarm, batch operations, lifetime expiration, and idle retirement.
 - Expose Blueprint acquire, resolve, release, preload, prewarm, and stats. Acquire returns a structured outcome and an opaque lease.
-- Add optional versioned network lifetimes, AI and Niagara adapters, an editor inspector, and a cooked benchmark companion.
+- Include versioned network lifetimes, AI and Niagara adapters, an editor inspector, and cooked benchmarks as modules of the ActorPool plugin.
 - Add uncooked automation and a Win64 verifier that creates a temporary host. Verify cooked editor and test-module exclusion and record the exact UE 5.7.4 runtime and backend configurations.
 
 ### Breaking changes

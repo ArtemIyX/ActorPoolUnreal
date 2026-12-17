@@ -9,16 +9,16 @@
 
 One immutable scalar is the scope of this example. Application-specific subobjects need their own snapshot rules, readiness, reset, delivery and ownership tests. This profile covers awake generic replication. Dormancy, prediction, Iris, Replication Graph, and dynamic removal of individual child objects require separate qualification.
 
-Run the deterministic snapshot and registration tests with the headless verifier.
+Build the Development Editor target of a project with ActorPool enabled and run the deterministic snapshot and registration tests headlessly.
 
 ```powershell
-.\Tests\Scripts\Verify-ActorPool.ps1 -EngineRoot 'C:\Path\To\UE_5.7' -Companion ActorPoolNet -Filter ActorPool.Net.Subobject -NoUnity
+& 'C:/Path/To/UE_5.7/Engine/Binaries/Win64/UnrealEditor-Cmd.exe' '<project.uproject>' -NullRHI -Unattended '-ExecCmds=Automation RunTests ActorPool.Net.Subobject' '-TestExit=Automation Test Queue Empty'
 ```
 
 Run the localhost fixture from this directory or pass its full path. The default checks both dedicated and listen servers with 60 ms simulated latency and 5% loss. The second parent lifetime must reach the initial client before the server publishes the new child payload. The test verifies presentation stays gated, the same physical actor and child are reused, the remote sees the reset payload, a late client sees current state, and physical drain removes the replicas.
 
 ```powershell
-.\Run-ActorPoolSubobjectProcesses.ps1 -EngineRoot 'C:\Path\To\UE_5.7'
+.\Run-ActorPoolSubobjectProcesses.ps1 -EngineRoot 'C:\Path\To\UE_5.7' -Project '<project.uproject>'
 ```
 
-The runner removes its generated project and retains process logs.
+The runner retains its process logs in temporary storage.

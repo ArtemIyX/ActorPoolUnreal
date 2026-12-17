@@ -1,21 +1,16 @@
 # Packaged actor lifecycle benchmark
 
-Enable this default-disabled companion only in the benchmark host. The game runs the workload only with `-ActorPoolBenchmark` in a started standalone game world. No project asset, editor automation module, or commandlet is required at runtime.
+The `ActorPoolBenchmarks` module ships with ActorPool. The game runs the workload only with `-ActorPoolBenchmark` in a started standalone game world. No project asset, editor automation module, or commandlet is required at runtime.
 
 ## Build and run
 
-From the ActorPool plugin workspace, generate the temporary fixture and package both Development and Shipping with the verification harness.
+Package a C++ project with ActorPool enabled in both Development and Shipping. Include `/Engine/Maps/Entry` in the cook for the empty map workloads.
 
-```powershell
-.\Tests\Scripts\Verify-ActorPool.ps1 -EngineRoot 'C:/Epic Games/UE_5.7' `
-    -Companion ActorPoolBenchmarks -SkipAutomation -Package
-```
-
-Record the reported output directory. In either package, run the real game binary in the `ActorPoolHost/Binaries/Win64` directory. Add the configuration suffix to the Shipping executable when present. The benchmark exits after saving its reports.
+In either package, run the game binary in the project's `Binaries/Win64` directory. Add the configuration suffix to the Shipping executable when present. The benchmark exits after saving its reports.
 
 ```powershell
 $ActorPoolBenchmarkOut = Join-Path ([System.IO.Path]::GetTempPath()) 'ActorPoolBench-Development'
-& '<package>/Windows/ActorPoolHost/Binaries/Win64/ActorPoolHost.exe' `
+& '<package>/Windows/<project>/Binaries/Win64/<project>.exe' `
     -Unattended -NullRHI -NoSound -NoSplash -notraceserver -ActorPoolBenchmark `
     -ActorPoolBenchmarkActors=64 -ActorPoolBenchmarkGroups=16 `
     -ActorPoolBenchmarkRepetitions=8 -ActorPoolBenchmarkSeed=5489 `
@@ -87,7 +82,7 @@ foreach ($Seed in @(5489, 10937)) {
 }
 ```
 
-Set `$DevelopmentExecutable` to the actual packaged binary under `ActorPoolHost/Binaries/Win64`. The two modes hold the same population, rounded down to 51, 256, 460, or 512 active actors. The warm mode prewarms 512 actors. Each frame exchanges eight selected actors using the same deterministic slot rotation and transforms. Both modes release or destroy the batch before reacquiring or spawning replacements, including at full occupancy. Each process produces 240 measured frames and 1,920 exchanges.
+Set `$DevelopmentExecutable` to the actual packaged binary under the project's `Binaries/Win64`. The two modes hold the same population, rounded down to 51, 256, 460, or 512 active actors. The warm mode prewarms 512 actors. Each frame exchanges eight selected actors using the same deterministic slot rotation and transforms. Both modes release or destroy the batch before reacquiring or spawning replacements, including at full occupancy. Each process produces 240 measured frames and 1,920 exchanges.
 
 - `frames.csv` records exchange wall time and the following world-tick interval, which includes GC and the rest of the frame. Every 60th measured frame requests a full GC in both modes. Keep these frames in the frame percentile distribution and use the explicit marker to inspect their cost. `metadata.json` records completed frames and exchanges along with the actor class, mode, configuration, seed, and machine.
 - `memory.csv` snapshots post-GC process working set and private commit at baseline, steady, and released checkpoints. The warm mode also records a post-trim checkpoint with zero live actors. The report includes actual active and free actors and the pool's metadata estimate. The process counters include engine caches and allocator retention. Treat deltas as whole-process observations.
@@ -108,7 +103,7 @@ Warm cases held 512 live actors through the measured steady and released checkpo
 
 The same occupancy runner accepts `-ActorPoolOccupancyActor=mesh` for the packaged stock Engine cube. Each actor has one movable static mesh component with collision and overlaps disabled. A fixed camera and one movable directional light render the entire 512-slot grid. This workload has no actor tick, physics, replication, particles, or project assets.
 
-Package the companion using the build procedure above. Pass `/Engine/Maps/Entry` as the first game argument to select the cooked empty map explicitly. Use the same mode, occupancy, and seed matrix as the sustained occupancy run. Replace the actor choice with `mesh` and replace `-NullRHI` with `-d3d12 -RenderOffscreen -Windowed -ResX=1280 -ResY=720 -ForceRes -NoVSync` on Win64. Keep rendered output in a separate directory. Offscreen mode runs the renderer on the selected GPU without using display presentation as a timing signal.
+Package the project using the build procedure above. Pass `/Engine/Maps/Entry` as the first game argument to select the cooked empty map explicitly. Use the same mode, occupancy, and seed matrix as the sustained occupancy run. Replace the actor choice with `mesh` and replace `-NullRHI` with `-d3d12 -RenderOffscreen -Windowed -ResX=1280 -ResY=720 -ForceRes -NoVSync` on Win64. Keep rendered output in a separate directory. Offscreen mode runs the renderer on the selected GPU without using display presentation as a timing signal.
 
 A rendered case waits 30 frames before each viewport readback and saves `baseline.png` before creating actors and `active.png` with the full active population. The run requires a live RHI, cooked cube asset, stable viewport size, and a visible change in the captured viewport. The readbacks sit outside the measured frame window. Inspect the screenshots along with `metadata.json`, which records actual GPU, RHI, resolution, and lit-pixel counts.
 
@@ -131,7 +126,7 @@ Pooled actor exchange and sampled frame-tail intervals were lower in these cases
 
 ## Diagnostics allocation probe
 
-Use an engine with Memory Trace and CPU Profiler Trace enabled. On Win64, the Development Editor target provides both. Build and retain a temporary fixture with `-Companion ActorPoolBenchmarks -SkipAutomation -KeepFixture`. Launch both passes in game mode through the same fixture.
+Use an engine with Memory Trace and CPU Profiler Trace enabled. On Win64, the Development Editor target provides both. Build a project with ActorPool enabled and set `$FixtureProject` to its `.uproject` path. Launch both passes in game mode through the same project.
 
 ```powershell
 $Editor = Join-Path $EngineRoot 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
